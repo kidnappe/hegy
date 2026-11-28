@@ -136,6 +136,10 @@ svg.ico-lg{width:18px;height:18px;}
   user-select:none;-webkit-user-drag:none;
 }
 .brand{font-size:15px;font-weight:600;letter-spacing:.2px;}
+/* 进入画布看题后：品牌位换成「回到主页」按钮 */
+#btnBackHome{display:none;}
+#app.detail .logo,#app.detail .brand{display:none;}
+#app.detail #btnBackHome{display:flex;}
 /* 左上角「模型」chip：状态点 + 模型名，点击打开设置 */
 .chip{
   height:28px;display:inline-flex;align-items:center;gap:6px;
@@ -151,6 +155,23 @@ svg.ico-lg{width:18px;height:18px;}
 .chip .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(18,161,80,.14);}
 .chip.on{background:#f1fbf5;border-color:#c9ecd8;color:#20603a;}
 .chip.on:hover{background:#e7f8ef;}
+/* 未配置模型：红色呼吸闪烁，提示还需要去设置里填模型 */
+.chip.warn{
+  background:color-mix(in srgb,var(--danger) 7%,var(--panel-2));
+  border-color:color-mix(in srgb,var(--danger) 42%,var(--line));
+  color:var(--danger);
+  animation:chipWarn 1.05s ease-in-out infinite;
+}
+.chip.warn:hover{background:color-mix(in srgb,var(--danger) 11%,var(--panel-2));}
+.chip.warn .dot{background:var(--danger);animation:chipBlink .8s ease-in-out infinite;}
+@keyframes chipBlink{
+  0%,100%{opacity:1;transform:scale(1.15);box-shadow:0 0 0 5px rgba(224,49,49,.3);}
+  50%{opacity:.22;transform:scale(.78);box-shadow:0 0 0 1px rgba(224,49,49,0);}
+}
+@keyframes chipWarn{
+  0%,100%{border-color:var(--danger);box-shadow:0 0 0 3px rgba(224,49,49,.2);}
+  50%{border-color:color-mix(in srgb,var(--danger) 35%,var(--line));box-shadow:0 0 0 0 rgba(224,49,49,0);}
+}
 .chip .chip-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .spacer{flex:1;}
 .tbtn{
@@ -250,7 +271,7 @@ svg.ico-lg{width:18px;height:18px;}
 .count{font-size:11.5px;color:var(--txt-3);margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .count.near{color:var(--warn);}
 .count.full{color:var(--danger);font-weight:600;}
-#qWarn{display:none;font-size:12px;color:var(--danger);background:var(--panel)5f5;border:1px solid #ffc9c9;border-radius:7px;padding:6px 10px;}
+#qWarn{display:none;font-size:12px;color:var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--panel));border:1px solid #ffc9c9;border-radius:7px;padding:6px 10px;}
 #qWarn.show{display:block;}
 /* ---- 未解题先给答案（可选）：折叠时只占一行小字，展开后是一块输入区 ---- */
 .ans-pre{display:flex;flex-direction:column;gap:6px;}
@@ -859,7 +880,7 @@ body.resizing-v{cursor:row-resize;user-select:none;}
 .cardh .grow{flex:1;}
 #subLocate{display:flex;gap:5px;flex-wrap:wrap;}
 #subLocate button{
-  height:26px;padding:0 9px;border:1px solid #ffe0c2;background:var(--panel)8f0;
+  height:26px;padding:0 9px;border:1px solid #ffe0c2;background:color-mix(in srgb,var(--warn) 8%,var(--panel));
   color:#b35400;border-radius:6px;cursor:pointer;font-size:11.5px;letter-spacing:0;
   font-weight:400;display:inline-flex;align-items:center;gap:4px;
 }
@@ -1200,7 +1221,7 @@ html[data-theme="dark"] .log-item{border-color:var(--line);}
   border:1px solid var(--line-2);border-radius:9px;padding:8px 10px;
   margin-bottom:6px;background:var(--panel-2);
 }
-#taskPanel .tp-card.bad{border-color:#ffd6d6;background:var(--panel)afa;}
+#taskPanel .tp-card.bad{border-color:#ffd6d6;background:color-mix(in srgb,var(--danger) 6%,var(--panel-2));}
 #taskPanel .tp-title{
   font-size:12px;color:var(--txt);margin-bottom:4px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -1478,7 +1499,7 @@ html[data-theme="dark"] .log-item{border-color:var(--line);}
   font-size:11.5px;line-height:1.65;letter-spacing:0;
 }
 .ans-note.ok{background:#f1f5ff;border:1px solid #dfe6fb;color:#4a5a9e;}
-.ans-note.warn{background:var(--panel)8e9;border:1px solid #f0dcb2;color:#8a6321;}
+.ans-note.warn{background:color-mix(in srgb,var(--warn) 8%,var(--panel));border:1px solid #f0dcb2;color:#8a6321;}
 .ans-edit{margin-top:9px;padding-top:9px;border-top:1px dashed var(--line);}
 .ans-edit-hint{font-size:11px;line-height:1.65;color:var(--txt-3);margin-bottom:6px;letter-spacing:0;}
 .ans-edit textarea{
@@ -1598,7 +1619,7 @@ html[data-theme="dark"] .log-item{border-color:var(--line);}
 #chatSend:hover{background:var(--accent-h);border-color:var(--accent-h);}
 #chatSend:disabled{opacity:.55;cursor:default;}
 #chatStop{background:var(--panel);color:var(--danger);border-color:#ffd0d0;}
-#chatStop:hover{background:var(--panel)0f0;}
+#chatStop:hover{background:color-mix(in srgb,var(--danger) 5%,var(--panel));}
 .chat-hint{font-size:10.5px;line-height:1.5;color:var(--txt-3);margin-top:5px;min-height:14px;}
 .chat-hint.bad{color:var(--danger);}
 @media (max-width:900px){
@@ -1645,6 +1666,8 @@ html[data-theme="dark"] ::selection{background:#3b3f7a;}
 html[data-theme="dark"] #stage{box-shadow:inset 0 0 0 1px rgba(0,0,0,.55);}
 /* 彩色浅底的状态块（绿/蓝/橙）在暗色下要压暗 */
 html[data-theme="dark"] .chip.on{background:#12291d;border-color:#1f5136;color:#6ee7a8;}
+html[data-theme="dark"] .chip.warn{background:#2a1517;border-color:#5c2b2f;color:#ff8a8a;}
+html[data-theme="dark"] .chip.warn:hover{background:#351a1d;}
 html[data-theme="dark"] .toolbar button.on{background:#12243c;color:#6cb6ff;}
 html[data-theme="dark"] .ver-badge.d3{background:#12301f;color:#5fd39b;}
 html[data-theme="dark"] #qWarn{background:#2a1517;border-color:#5c2b2f;}
@@ -2178,16 +2201,229 @@ svg.acc-chev{
 @keyframes hjOverlayOut{to{opacity:0;}}
 @keyframes hjModalOut{to{opacity:0;transform:translateY(8px) scale(.97);}}
 
-/* ---- 5. 关于页（设置 → 关于何解；桌面/手机共用 aboutModal） ---- */
+/* 设置里的「关于何解」入口行（与手风琴条目同节奏） */
+.about-row{
+  width:100%;display:flex;align-items:center;gap:10px;height:48px;padding:0 20px;
+  border:none;border-top:1px solid var(--line-2);background:transparent;cursor:pointer;
+  text-align:left;transition:background .15s;
+}
+.about-row:hover{background:var(--panel-2);}
+.about-row .about-i{width:26px;height:26px;padding:6px;border-radius:8px;}
+}/* /@media min-width:761px */
+
+/* 移动端：新节点不参与布局（mobile.css 负责手机 UI） */
+@media (max-width:760px){
+  html.m-mobile .mhead-ico,html.m-mobile .mhead-badge,html.m-mobile .hist-tools{display:none!important;}
+  html.m-mobile .modal::before{display:none;}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .hjsel-pop,.hjsel-chev,.hjsel-check,.hjsel-opt,
+  .hist-item,.hist-item .del,.hist-item .thumb-sm,
+  .dlg-close,.acc-i,.acc-chev,.modal button.primary,.mfoot button.primary{transition:none!important;animation:none!important;}
+  .modal button.primary:hover,.mfoot button.primary:hover,
+  .modal button.ghost:hover,.mfoot button.ghost:hover{transform:none;}
+  .overlay.hjdlg-out,.overlay.hjdlg-out .modal{animation:none!important;}
+}
+
+/* =========================================================
+   新版设置页（settings.js，桌面宽屏 / 在线版共用）
+   布局：标题 + [左侧分类 | 右侧内容]，右上角 × 关闭；
+   分类与条目都按常见设置页规范拆成卡片，改完即时生效。
+   窄屏（≤640px）转底部抽屉形态；手机 App 窄屏不加载此页（pages.js 接管）。
+   ========================================================= */
+#hxSetModal{z-index:95;}
+#hxSetModal .hxset-dialog{
+  width:min(820px,calc(100vw - 32px));
+  height:min(620px,calc(100vh - 48px));
+  display:flex;flex-direction:column;overflow:hidden;
+  background:var(--panel);
+  border:1px solid color-mix(in srgb,var(--line) 78%,transparent);
+  border-radius:16px;
+  box-shadow:var(--shadow-lg);
+}
+#hxSetModal.show .hxset-dialog{animation:hxsetIn .22s cubic-bezier(.34,1.4,.64,1) both;}
+@keyframes hxsetIn{from{opacity:0;transform:translateY(10px) scale(.985);}to{opacity:1;transform:none;}}
+
+.hxset-hd{flex:none;display:flex;align-items:center;gap:11px;padding:15px 20px;border-bottom:1px solid var(--line-2);}
+.hxset-hd h2{flex:1;margin:0;font-size:16px;font-weight:650;letter-spacing:.01em;}
+.hxset-hd .mhead-ico{width:30px;height:30px;}
+
+.hxset-body{flex:1;min-height:0;display:flex;}
+.hxset-nav{
+  flex:none;width:180px;padding:12px;display:flex;flex-direction:column;gap:3px;
+  border-right:1px solid var(--line-2);
+  background:color-mix(in srgb,var(--panel-2) 55%,var(--panel));
+}
+.hxset-tab{
+  display:flex;align-items:center;gap:10px;width:100%;height:38px;padding:0 12px;
+  border:none;border-radius:9px;background:none;color:var(--txt-2);
+  font-size:13px;text-align:left;cursor:pointer;transition:background .14s,color .14s;
+}
+.hxset-tab svg{width:15px;height:15px;flex:none;}
+.hxset-tab:hover{background:var(--hover);color:var(--txt);}
+.hxset-tab.on{background:var(--accent-2);color:var(--accent);font-weight:600;}
+.hxset-tab:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px;}
+
+.hxset-content{flex:1;min-width:0;overflow:auto;padding:20px 24px 24px;}
+.hxset-pane{display:none;}
+.hxset-pane.on{display:block;animation:hxsetPaneIn .18s ease both;}
+@keyframes hxsetPaneIn{from{opacity:0;transform:translateX(4px);}to{opacity:1;transform:none;}}
+
+.hxset-sec-t{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin:18px 2px 8px;font-size:12px;font-weight:600;color:var(--txt-3);letter-spacing:.02em;
+}
+.hxset-pane > .hxset-sec-t:first-child{margin-top:0;}
+
+.hxset-card{border:1px solid var(--line-2);border-radius:12px;background:var(--panel);overflow:hidden;}
+.hxset-row{
+  display:flex;align-items:center;gap:12px;width:100%;padding:14px 16px;
+  border:none;background:none;color:var(--txt);text-align:left;text-decoration:none;
+}
+.hxset-row + .hxset-row{border-top:1px solid var(--line-2);}
+.hxset-row-btn{cursor:pointer;transition:background .14s;}
+.hxset-row-btn:hover{background:var(--hover);}
+.hxset-row-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:-2px;}
+.hxset-row-ico{
+  width:30px;height:30px;flex:none;display:flex;align-items:center;justify-content:center;
+  border-radius:8px;background:var(--accent-2);color:var(--accent);
+}
+.hxset-row-ico svg{width:15px;height:15px;}
+.hxset-row-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;}
+.hxset-row-t{font-size:13.5px;font-weight:600;line-height:1.35;color:var(--txt);}
+.hxset-row-d{font-size:12px;line-height:1.5;color:var(--txt-3);}
+.hxset-row-v{flex:none;font-size:12.5px;color:var(--txt-2);font-variant-numeric:tabular-nums;}
+.hxset-chev{width:16px;height:16px;flex:none;color:var(--txt-3);}
+.hxset-row.danger .hxset-row-t{color:var(--danger);}
+.hxset-row.danger .hxset-row-ico{background:color-mix(in srgb,var(--danger) 10%,var(--panel));color:var(--danger);}
+
+.hxset-chip{
+  flex:none;max-width:200px;padding:4px 10px;border-radius:999px;overflow:hidden;
+  background:var(--accent-2);color:var(--accent);
+  font-size:12.5px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+  white-space:nowrap;text-overflow:ellipsis;
+}
+.hxset-chip.ok{background:color-mix(in srgb,var(--ok) 12%,var(--panel));color:var(--ok);}
+
+/* 模型手风琴搬进卡片：去掉原条目的分割线与折叠头，正文常显 */
+#hxSetModal .acc{border-bottom:none;}
+#hxSetModal .acc-b{display:block;padding:14px 16px;}
+.hxset-model-card{overflow:visible;}
+/* 操作行：左侧测试连接与提示，右侧删除 / 保存 */
+.hxset-model-actions{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap;}
+.hxset-model-foot{display:flex;align-items:center;gap:10px;flex:1;min-width:150px;}
+.hxset-model-foot .msg,#hxSetModal #cfgMsg{
+  flex:1;min-width:0;font-size:12px;line-height:1.6;white-space:pre-wrap;color:var(--txt-3);
+}
+#hxSetModal #cfgMsg.ok{color:var(--ok);}
+#hxSetModal #cfgMsg.bad{color:var(--danger);}
+#hxSetModal #btnTest{
+  flex:none;height:32px;padding:0 14px;border:1px solid var(--line);border-radius:8px;
+  background:var(--panel);color:var(--txt-2);font-size:12.5px;cursor:pointer;transition:background .14s,color .14s;
+}
+#hxSetModal #btnTest:hover{background:var(--hover);color:var(--txt);}
+#hxSetModal #btnTest:disabled{opacity:.6;cursor:default;}
+
+.hxset-btn{
+  flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:34px;padding:0 16px;border:1px solid var(--line);border-radius:9px;
+  background:var(--panel);color:var(--txt-2);font:inherit;font-size:13px;cursor:pointer;
+  transition:background .14s,color .14s,border-color .14s,opacity .14s;
+}
+.hxset-btn svg{width:14px;height:14px;flex:none;}
+.hxset-btn:hover{background:var(--hover);color:var(--txt);}
+.hxset-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:2px;}
+.hxset-btn:disabled{opacity:.45;cursor:default;}
+.hxset-btn:disabled:hover{background:var(--panel);color:var(--txt-2);}
+.hxset-btn.primary{border-color:var(--accent);background:var(--accent);color:#fff;}
+.hxset-btn.primary:hover{background:var(--accent-h);border-color:var(--accent-h);color:#fff;}
+.hxset-btn.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 34%,var(--line));}
+.hxset-btn.danger:hover{background:color-mix(in srgb,var(--danger) 9%,var(--panel));color:var(--danger);}
+
+.hxset-seg{display:flex;gap:4px;padding:4px;border:1px solid var(--line-2);border-radius:11px;background:var(--panel-2);}
+.hxset-seg button{
+  flex:1;height:34px;border:none;border-radius:8px;background:none;color:var(--txt-2);
+  font-size:13px;cursor:pointer;transition:background .14s,color .14s,box-shadow .14s;
+}
+.hxset-seg button:hover{color:var(--txt);}
+.hxset-seg button.on{background:var(--panel);color:var(--txt);font-weight:600;box-shadow:0 1px 3px rgba(16,19,25,.14);}
+
+.hxset-skin{
+  display:flex;align-items:center;gap:12px;width:100%;padding:12px 16px;
+  border:none;background:none;color:var(--txt);text-align:left;cursor:pointer;transition:background .14s;
+}
+.hxset-skin + .hxset-skin{border-top:1px solid var(--line-2);}
+.hxset-skin:hover{background:var(--hover);}
+.hxset-swatch{display:flex;width:64px;height:40px;flex:none;border:1px solid var(--line-2);border-radius:8px;overflow:hidden;}
+.hxset-swatch i{display:block;flex:1;height:100%;}
+.hxset-check{
+  width:20px;height:20px;flex:none;display:flex;align-items:center;justify-content:center;
+  border:1.5px solid var(--line);border-radius:50%;color:transparent;transition:.14s;
+}
+.hxset-check svg{width:12px;height:12px;}
+.hxset-skin.on .hxset-check{background:var(--accent);border-color:var(--accent);color:#fff;}
+
+.hxset-hint{margin:10px 2px 0;font-size:12px;line-height:1.55;color:var(--txt-3);}
+.hxset-hint:empty{display:none;}
+
+/* 底部「完成」条：只在窄屏抽屉形态出现（见下方 640px 媒体查询） */
+.hxset-foot{display:none;}
+
+@media (max-width:640px){
+  /* 底部抽屉形态：锚到底部，顶部留一条可见遮罩（点遮罩即关）；
+     高度用 dvh 并减去键盘 inset（--m-kb 由 layers.js 维护）——
+     Android 键盘收缩布局视口时 dvh 变小、--m-kb≈0；iOS 键盘不缩 dvh、由 --m-kb 接管，
+     两端都不会把「保存配置」顶出视口。内容区自身滚动。 */
+  #hxSetModal{align-items:flex-end;padding:0;}
+  #hxSetModal .hxset-dialog{
+    width:100vw;
+    height:calc(100vh - 44px - var(--m-kb, 0px));
+    height:calc(100dvh - 44px - var(--m-kb, 0px));
+    max-height:calc(100dvh - 44px - var(--m-kb, 0px));
+    border-radius:16px 16px 0 0;border-bottom:none;
+  }
+  .hxset-body{flex-direction:column;}
+  .hxset-nav{
+    flex:none;width:auto;flex-direction:row;gap:4px;padding:8px;overflow:auto;
+    border-right:none;border-bottom:1px solid var(--line-2);
+  }
+  .hxset-tab{width:auto;flex:none;height:36px;padding:0 12px;}
+  .hxset-content{padding:14px 14px 18px;}
+  .hxset-model-foot{flex:1 1 100%;}
+  .hxset-model-actions .hxset-btn{flex:1;}
+  /* 关闭方式：× 放大到 40×40 触控目标 + 底部整行「完成」；遮罩与 Esc 原样保留 */
+  #hxSetModal .dlg-close{width:40px;height:40px;}
+  .hxset-foot{
+    flex:none;display:block;
+    padding:10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-top:1px solid var(--line-2);
+    background:var(--panel);
+  }
+  .hxset-foot button{
+    width:100%;height:44px;border:1px solid var(--line);border-radius:12px;
+    background:var(--panel);color:var(--txt);font:inherit;font-size:14px;font-weight:600;
+    cursor:pointer;transition:background .14s;
+  }
+  .hxset-foot button:active{background:var(--hover);}
+}
+@media (prefers-reduced-motion:reduce){
+  #hxSetModal.show .hxset-dialog,.hxset-pane.on{animation:none;}
+}
+
+/* ---- 5. 关于内容（类作用域，不挂在弹窗上）----
+   使用处：#aboutModal 弹窗（手机 App 全屏页走 mobile.css 的 m-about 覆盖）、
+   设置页内嵌（settings.js 把 .about-body 整体搬进 #hxSetModal）。 */
 .modal-about{width:560px;max-width:94vw;}
-.about-body{padding:16px 22px 18px;}
-.about-hero{display:flex;flex-direction:column;align-items:center;text-align:center;padding:6px 0 14px;}
-.about-logo{width:48px;height:48px;border-radius:12px;box-shadow:0 4px 14px -6px rgba(20,24,32,.25);}
-.about-hero-t{display:flex;align-items:baseline;gap:8px;margin-top:9px;}
+#aboutModal .about-body{padding:16px 22px 18px;}
+.about-hero{display:flex;align-items:center;gap:14px;padding:4px 0 14px;}
+.about-logo{width:52px;height:52px;flex:none;border-radius:12px;box-shadow:0 4px 14px -6px rgba(20,24,32,.25);}
+.about-hero-tx{display:flex;flex-direction:column;gap:3px;min-width:0;}
+.about-hero-t{display:flex;align-items:baseline;gap:8px;}
 .about-hero-t b{font-size:19px;letter-spacing:2px;color:var(--txt);}
 .about-hero-t .ab-en{font-size:12px;color:var(--txt-3);letter-spacing:1px;}
-.about-slogan{margin:3px 0 0;font-size:12px;color:var(--txt-2);}
-.about-verline{display:flex;align-items:center;gap:7px;margin-top:10px;}
+.about-slogan{margin:0;font-size:12px;color:var(--txt-2);}
+.about-verline{display:flex;align-items:center;gap:7px;margin-top:3px;}
 .ab-label{font-size:12px;color:var(--txt-3);}
 .ab-pill{
   display:inline-flex;align-items:center;height:22px;padding:0 10px;border-radius:999px;
@@ -2279,27 +2515,13 @@ svg.acc-chev{
 .ab-tp li span{color:var(--txt-3);font-size:11.5px;}
 .about-go{color:var(--txt-3);flex:none;}
 
-/* 设置里的「关于何解」入口行（与手风琴条目同节奏） */
-.about-row{
-  width:100%;display:flex;align-items:center;gap:10px;height:48px;padding:0 20px;
-  border:none;border-top:1px solid var(--line-2);background:transparent;cursor:pointer;
-  text-align:left;transition:background .15s;
+/* 演示示例条目（HXDemoItem，solver.js）：「试试这些」与演示弹窗共用，
+   桌面 / 在线 / 手机 App 同一套（箭头着色原来只在在线版 online.css 里） */
+.demo-item .thumb-sm img{cursor:pointer;}
+.demo-go{
+  width:28px;height:28px;flex:none;align-self:center;
+  display:flex;align-items:center;justify-content:center;
+  color:var(--txt-3);transition:color .16s,transform .18s;
 }
-.about-row:hover{background:var(--panel-2);}
-.about-row .about-i{width:26px;height:26px;padding:6px;border-radius:8px;}
-}/* /@media min-width:761px */
-
-/* 移动端：新节点不参与布局（mobile.css 负责手机 UI） */
-@media (max-width:760px){
-  .mhead-ico,.mhead-badge,.hist-tools{display:none!important;}
-  .modal::before{display:none;}
-}
-
-@media (prefers-reduced-motion:reduce){
-  .hjsel-pop,.hjsel-chev,.hjsel-check,.hjsel-opt,
-  .hist-item,.hist-item .del,.hist-item .thumb-sm,
-  .dlg-close,.acc-i,.acc-chev,.modal button.primary,.mfoot button.primary{transition:none!important;animation:none!important;}
-  .modal button.primary:hover,.mfoot button.primary:hover,
-  .modal button.ghost:hover,.mfoot button.ghost:hover{transform:none;}
-  .overlay.hjdlg-out,.overlay.hjdlg-out .modal{animation:none!important;}
-}
+.demo-go svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+.demo-item:hover .demo-go,.demo-item:focus-visible .demo-go{color:var(--accent);transform:translateX(2px);}

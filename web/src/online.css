@@ -1,0 +1,118 @@
+/* web/src/online.css — 在线版专用样式
+ *
+ * 三件事：
+ *   1) 设计系统变量（Nudge）：--site-* 定义在 :root，业务样式通过下面的映射消费；
+ *   2) 隐藏只有本地版才成立的入口（老设置手风琴、记录目录、保存按钮）；
+ *   3) 保留皮肤系统：只在「默认皮肤 + 日间」下接管颜色，warm / swiss 与夜间维持原样。
+ *
+ * 加载顺序：ui.css → skins.css → online.css，因此同名 token 的覆盖以本文件为准。
+ */
+
+:root{
+  /* Nudge 设计参数（默认值 = 应用原始外观） */
+  --site-bg:#f4f5f7;
+  --site-fg:#1c2024;
+  --site-accent:#5b5bd6;
+  --site-on-accent:#ffffff;
+  --site-surface:#ffffff;
+  --site-muted:#5b636d;
+  --site-border:#e4e7ec;
+  --site-font:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  --site-radius:10px;
+  --site-space:1;
+  --site-type:1;
+}
+
+/* 默认皮肤 + 日间：把 --site-* 接到应用 token 上。
+   加 [data-theme="light"] 是为了不覆盖 ui.css 的夜间配色（皮肤与夜间互不干扰）。 */
+html[data-skin="default"][data-theme="light"]{
+  --bg:var(--site-bg);
+  --panel:var(--site-surface);
+  --panel-2:var(--site-surface);
+  --glass:var(--site-surface);
+  --txt:var(--site-fg);
+  --txt-2:var(--site-muted);
+  --txt-3:var(--site-muted);
+  --line:var(--site-border);
+  --line-2:var(--site-border);
+  --accent:var(--site-accent);
+  --accent-h:color-mix(in srgb, var(--site-accent) 86%, #000);
+  --radius:var(--site-radius);
+  --radius-control:calc(var(--site-radius) - 2px);
+  --radius-card:var(--site-radius);
+  --radius-overlay:calc(var(--site-radius) + 4px);
+}
+
+body{font-family:var(--site-font);}
+
+/* typography：只放大标题与条目名，正文保持原尺寸（密集布局不适合整体缩放） */
+.mhead h2{font-size:calc(18px * var(--site-type,1));}
+.acc-t{font-size:calc(14px * var(--site-type,1));}
+
+/* spacing：只作用于设置面板的内间距，避免动到画布与工具栏 */
+.acc-b{padding:calc(14px * var(--site-space,1)) 16px;}
+.mfoot{padding:calc(10px * var(--site-space,1)) 16px;}
+
+/* ---- 演示示例（demo-online.js） ---- */
+/* 画布中央只保留一个大的「查看演示示例」按钮；卡片尺寸与品牌图标沿用原样 */
+#welcome .wacts{display:block;}
+#welcome .wacts #wDemo{
+  width:100%;height:44px;padding:0 18px;
+  font-size:14px;border-radius:10px;white-space:nowrap;
+}
+
+/* 顶栏「看其他示例」：唯一一个紫色实心按钮，提示演示入口 */
+.topbar .tbtn.accent{
+  background:var(--accent);border-color:var(--accent);color:#fff;
+  flex:none;white-space:nowrap;
+}
+.topbar .tbtn.accent:hover{background:var(--accent-h);border-color:var(--accent-h);color:#fff;}
+/* 窄屏放不下整条顶栏时，只留播放图标 */
+@media (max-width:1200px){
+  .topbar .tbtn.accent .lbl{display:none;}
+  .topbar .tbtn.accent{padding:0 9px;}
+}
+@media (max-width:760px){
+  .topbar #btnDemo{display:none !important;}
+}
+
+/* ---- 在线版不成立的入口 ---- */
+/* 设置改由 solver/settings.js 的新版设置页接管（标准设置页布局），老手风琴整体隐藏；
+   hxset 样式已下沉到 ui.css（桌面共用），这里只负责隐藏老入口 */
+.overlay#cfgModal{display:none !important;}
+/* 「保存」由新设置页的显式保存接管；「测试连接」已搬进设置页，保留可见 */
+#btnSave{display:none !important;}
+
+/* ---- 在线版不再携带的样式 ----
+   hxset 设置页样式 → solver/ui.css；演示条目 .demo-go → solver/ui.css；
+   窄屏首页 .mh-examples 的示例卡适配 → solver/mobile.css。 */
+
+/* ---- 窄屏首页：三步骤换成「查看示例」（打开与宽屏同一个演示弹窗） ---- */
+@media (max-width:760px){
+  #mHome .mh-demo{
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    width:100%;height:44px;margin-top:12px;
+    border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);
+    border-radius:14px;
+    background:color-mix(in srgb,var(--accent) 8%,var(--panel));
+    color:var(--accent);font-size:13.5px;font-weight:600;cursor:pointer;
+    transition:background .14s;
+  }
+  #mHome .mh-demo svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  #mHome .mh-demo:active{background:color-mix(in srgb,var(--accent) 14%,var(--panel));}
+
+
+  /* 演示示例弹窗：窄屏同样走底部抽屉，列表占满、键盘跟随收缩 */
+  #demoModal{align-items:flex-end;z-index:92;}
+  #demoModal .modal-hist{
+    width:100vw;max-width:none;
+    height:calc(100vh - 44px - var(--m-kb, 0px));
+    height:calc(100dvh - 44px - var(--m-kb, 0px));
+    max-height:none;
+    border-radius:16px 16px 0 0;
+  }
+  #demoModal .dlg-close{width:40px;height:40px;}
+  #demoModal .actions button.primary{flex:1;height:42px;}
+}
+
+/* 在线版标识：靠右上角的状态提示已经足够，不额外加横幅 */

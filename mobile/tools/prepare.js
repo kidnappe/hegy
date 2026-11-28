@@ -11,12 +11,16 @@ const WWW = path.join(MOBILE, "www");
 const STAMP = String(Date.now());
 
 // 允许进包的 solver 文件（白名单：config.json / mock.js / shot_*.js / *.md 一律不进）
-// skins.css / skins.js：皮肤 token 层（SKIN-SYSTEM.md）；手机端皮肤 UI 是 P4/P5，
-// 但文件先进包（default 皮肤无任何视觉变化），否则 index.html 的 404 自检过不了。
+// skins.css / skins.js：皮肤 token 层（SKIN-SYSTEM.md）。
+// mobile.css / layers / mobile-ui / mobile-sheet / pages：窄屏浮层，2026-11-28 起并入 solver/，
+// web 窄屏与手机端共用同一份文件（index.html 自带引用与条件加载 loader）。
 const FILES = [
   "index.html", "ui.css", "ui.js", "solver.js", "geometry.js", "shim.js",
-  "skins.css", "skins.js", "about.js",
+  "skins.css", "skins.js", "about.js", "settings.js",
+  "mobile.css", "layers.js", "mobile-ui.js", "mobile-sheet.js", "pages.js",
   "prompt.txt", "chat-prompt.txt",
+  // 演示示例数据：喂首页「试试这些」的示例卡（与在线版同一份，make-demo.py 生成）
+  "demo-examples.json",
 ];
 const DIRS = ["vendor", "vendor3d", "assets", "fonts"];
 
@@ -73,6 +77,7 @@ fs.readdirSync(SOLVER)
 
 // ---------- 2. 复制移动端专有代码 ----------
 // core.js 只有一份：solver/core.js（桌面 serve.js 与手机 localapi.js 共用）
+// 窄屏浮层五件套已并入 solver/（见 FILES），随第 1 步复制，不再单独拷贝。
 const SRC = path.join(MOBILE, "src");
 const CORE = path.join(SOLVER, "core.js");
 if (fs.existsSync(CORE)) { fs.copyFileSync(CORE, path.join(WWW, "core.js")); note("core.js"); }
@@ -80,53 +85,48 @@ for (const f of ["localapi.js"]) {
   const s = path.join(SRC, f);
   if (fs.existsSync(s)) { fs.copyFileSync(s, path.join(WWW, f)); note(f); }
 }
-for (const d of ["bridge", "overlay"]) {
-  const s = path.join(SRC, d);
-  if (!fs.existsSync(s)) continue;
-  // bridge 保持子目录（index.html 里引用 bridge/xxx.js），overlay 拍平到 www 根
-  const out = d === "bridge" ? path.join(WWW, "bridge") : WWW;
+// boot.js 是浮层五件套之外唯一留在 mobile/src/overlay/ 的文件（手机专属 fetch 接管）
+const BOOT = path.join(SRC, "overlay", "boot.js");
+if (fs.existsSync(BOOT)) { fs.copyFileSync(BOOT, path.join(WWW, "boot.js")); note("boot.js"); }
+const BRIDGE = path.join(SRC, "bridge");
+if (fs.existsSync(BRIDGE)) {
+  // bridge 保持子目录（index.html 里引用 bridge/xxx.js）
+  const out = path.join(WWW, "bridge");
   fs.mkdirSync(out, { recursive: true });
-  for (const f of fs.readdirSync(s)) {
+  for (const f of fs.readdirSync(BRIDGE)) {
     if (!/\.(js|css)$/.test(f)) continue;
-    fs.copyFileSync(path.join(s, f), path.join(out, f));
-    note((d === "bridge" ? "bridge/" : "") + f);
+    fs.copyFileSync(path.join(BRIDGE, f), path.join(out, f));
+    note("bridge/" + f);
   }
 }
 
-// ---------- 3. 改 index.html：只加两处，其余原样 ----------
+// ---------- 3. 改 index.html：只注入手机端运行时（boot 栈 + 版本戳），其余原样 ----------
+// 2026-11-28：窄屏浮层（mobile.css / layers / mobile-ui / mobile-sheet / pages）已并入 solver/，
+// index.html 自带样式引用与条件加载 loader，这里不再注入这两块；
+// 只负责：① 校验样式顺序契约；② 按包次序换缓存戳；③ 在 ui.js 前注入 boot 栈。
 const idxPath = path.join(WWW, "index.html");
 let html = fs.readFileSync(idxPath, "utf8");
 
-const CSS_ANCHOR = /(<link rel="stylesheet" href="ui\.css[^"]*"\s*\/>)/;
-if (!CSS_ANCHOR.test(html)) throw new Error("index.html 里找不到 ui.css 引用");
-html = html.replace(CSS_ANCHOR, '$1\n<link rel="stylesheet" href="mobile.css?v=' + STAMP + '" />');
-// pages.css 是第二层样式（设置 / 历史 / 关于），靠"加载在 mobile.css 之后 + 同特异性"覆盖前者。
-// 顺序一旦被改坏不会报错，只会静默退回旧外观 —— 所以这里直接断言，构建失败比线上难看强。
-const SKIN_ANCHOR = /(<link rel="stylesheet" href="skins\.css[^"]*"\s*\/>)/;
-if (SKIN_ANCHOR.test(html)) {
-  html = html.replace(SKIN_ANCHOR, '$1\n<link rel="stylesheet" href="pages.css?v=' + STAMP + '" />');
-} else {
-  html = html.replace('<link rel="stylesheet" href="mobile.css?v=' + STAMP + '" />',
-    '<link rel="stylesheet" href="mobile.css?v=' + STAMP + '" />\n<link rel="stylesheet" href="pages.css?v=' + STAMP + '" />');
-}
+// 2026-10-25：原先的第二层样式 pages.css（设置 / 历史 / 关于）已并进 mobile.css 末尾，
+// 优先级只由 mobile.css 内的书写顺序决定。
 (function assertCssOrder() {
   const at = (name) => html.indexOf('href="' + name + '.css');
-  const order = ["ui", "mobile", "skins", "pages"].map((n) => ({ n, i: at(n) }));
-  const missing = order.filter((o) => o.i < 0).map((o) => o.n);
+  const missing = ["ui", "mobile", "skins"].filter((n) => at(n) < 0);
   if (missing.length) throw new Error("[prepare] 样式表没全部挂上：" + missing.join(", "));
-  const pagesI = at("pages");
-  ["ui", "mobile", "skins"].forEach((n) => {
-    if (at(n) > pagesI) {
-      throw new Error("[prepare] pages.css 必须排在 " + n + ".css 之后（当前顺序会让覆盖失效）");
-    }
-  });
+  if (at("mobile") < at("ui")) throw new Error("[prepare] mobile.css 必须排在 ui.css 之后");
 })();
+
+// mobile.css 的 ?v= 每次打包换 STAMP，防 WebView 缓存旧浮层
+// （脚本侧的 4 个浮层由 index.html 的 loader 读 window.HEGY_STAMP，无需在这里替换）
+html = html.replace(/mobile\.css\?v=[^"]+/g, "mobile.css?v=" + STAMP);
 
 const JS_ANCHOR = '<script src="ui.js';
 if (html.indexOf(JS_ANCHOR) < 0) throw new Error("index.html 里找不到 ui.js 引用");
-// 手机端版本号：从 mobile/package.json 读出注入，「关于页」用它显示当前版本
+// 手机端版本号：从 mobile/package.json 读出注入，「关于页」用它显示当前版本；
+// HEGY_STAMP 同一批次注入，浮层 loader 拿它当脚本缓存戳。
 const mobileVer = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
-const verTag = '<script>window.HEGY_MOBILE_VERSION=' + JSON.stringify(mobileVer) + '</script>';
+const verTag = '<script>window.HEGY_MOBILE_VERSION=' + JSON.stringify(mobileVer)
+  + ';window.HEGY_STAMP=' + JSON.stringify(STAMP) + '</script>';
 const pre = [
   "core.js",
   "bridge/cfg.js",
@@ -136,20 +136,6 @@ const pre = [
   "boot.js",
 ].map((f) => '<script src="' + f + "?v=" + STAMP + '"></script>').join("\n");
 html = html.replace(JS_ANCHOR, verTag + "\n" + pre + "\n" + JS_ANCHOR);
-
-// mobile-ui.js 必须在 solver.js 之后（它要读 window.HJ / DOM 已就绪）
-const TAIL_ANCHOR = '<script src="solver.js';
-const tailIdx = html.indexOf(TAIL_ANCHOR);
-if (tailIdx >= 0) {
-  const lineEnd = html.indexOf("\n", tailIdx);
-  const insertAt = lineEnd < 0 ? html.length : lineEnd + 1;
-  html = html.slice(0, insertAt)
-    + '<script src="layers.js?v=' + STAMP + '"></script>\n'
-    + '<script src="mobile-ui.js?v=' + STAMP + '"></script>\n'
-    + '<script src="mobile-sheet.js?v=' + STAMP + '"></script>\n'
-    + '<script src="pages.js?v=' + STAMP + '"></script>\n'
-    + html.slice(insertAt);
-}
 fs.writeFileSync(idxPath, html, "utf8");
 note("index.html");
 
@@ -160,7 +146,12 @@ if (stale) console.log("[prepare] 清掉 " + stale + " 个过期文件");
 // ---------- 5. 自检 ----------
 // 必须真的出现在 www 里，而不是"应该出现了"：之前 bridge/ 拍平到根目录，
 // index.html 引 bridge/cfg.js 直接 404，App 里所有 /api 全挂，只有断言能拦住。
-const must = ["index.html", "ui.css", "ui.js", "solver.js", "core.js", "localapi.js", "boot.js", "mobile.css", "bridge/cfg.js", "bridge/store.js", "bridge/http.js"];
+const must = [
+  "index.html", "ui.css", "ui.js", "solver.js", "core.js", "localapi.js", "boot.js",
+  "mobile.css", "layers.js", "mobile-ui.js", "mobile-sheet.js", "pages.js",
+  "settings.js", "demo-examples.json",
+  "bridge/cfg.js", "bridge/store.js", "bridge/http.js",
+];
 const missing = must.filter((f) => !fs.existsSync(path.join(WWW, f)));
 if (missing.length) {
   console.error("[prepare] ❌ 缺文件：missing.join() => " + missing.join(", "));

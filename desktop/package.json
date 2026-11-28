@@ -1,7 +1,7 @@
 {
   "name": "hegy",
   "productName": "何解",
-  "version": "1.2.2",
+  "version": "1.2.4",
   "private": true,
   "description": "何解 · 动态几何解题（桌面便携版）",
   "author": "zhouxuan and Hegy contributors",
@@ -34,7 +34,10 @@
     "productName": "何解",
     "asar": false,
     "compression": "maximum",
-    "electronLanguages": ["zh-CN", "en-US"],
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "portable": {
       "artifactName": "何解-${version}-便携版.${ext}",
       "useZip": true,
@@ -55,33 +58,47 @@
       "uninstallerIcon": "build/icon.ico"
     },
     "extraResources": [
-      { "from": "../LICENSE", "to": "app/LICENSE" }
+      {
+        "from": "../LICENSE",
+        "to": "app/LICENSE"
+      }
     ],
     "files": [
       "main.js",
       "preload.js",
-      { "from": "../solver", "to": "solver", "filter": [
-        "**/*",
-        "!shot_*",
-        "!shot.js",
-        "!shot2.js",
-        "!shot3.js",
-        "!_export_test.html",
-        "!_rec*",
-        "!_refs.txt",
-        "!export_*.png",
-        "!icon-prompts.md",
-        "!mock.js",
-        "!config.example.json",
-        "!*.log",
-        "!*.bak",
-        "!config.json",
-        "!example_*.js"
-      ] }
+      {
+        "from": "../solver",
+        "to": "solver",
+        "filter": [
+          "**/*",
+          "!shot_*",
+          "!shot.js",
+          "!shot2.js",
+          "!shot3.js",
+          "!_export_test.html",
+          "!_rec*",
+          "!_refs.txt",
+          "!export_*.png",
+          "!icon-prompts.md",
+          "!mock.js",
+          "!config.example.json",
+          "!*.log",
+          "!*.bak",
+          "!config.json",
+          "!example_*.js"
+        ]
+      }
     ],
     "win": {
       "icon": "build/icon.ico",
-      "target": [{ "target": "portable", "arch": ["x64"] }]
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     }
   }
 }

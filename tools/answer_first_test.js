@@ -192,7 +192,7 @@ const Q = "如图，AD 平分∠BAC，F 是射线 DA 上一点，过 F 作 FE⊥
   ok("桌面 placeholder 提粘贴", (await ev("document.getElementById('ansPreIn').getAttribute('placeholder')")).indexOf("也可以粘贴或上传答案截图") >= 0);
   ok("桌面按钮是「上传截图」", (await ev("document.getElementById('ansPrePickTxt').textContent")) === "上传截图");
   await send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 2, mobile: true });
-  const OV = path.join(ROOT, "mobile", "src", "overlay");
+  const OV = path.join(ROOT, "solver");   // 2026-11-28：浮层五件套已并入 solver/
   await ev("(function(){var s=document.createElement('style');s.textContent=" + JSON.stringify(fs.readFileSync(path.join(OV, "mobile.css"), "utf8")) + ";document.head.appendChild(s);return 1;})()");
   await ev(fs.readFileSync(path.join(OV, "mobile-ui.js"), "utf8") + "\n;'ok'");
   await sleep(600);

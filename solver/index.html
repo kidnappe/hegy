@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>何解 · 动态几何解题</title>
 <link rel="icon" type="image/png" sizes="16x16" href="assets/icon-16.png" />
 <link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png" />
@@ -10,6 +10,8 @@
 <link rel="stylesheet" href="vendor/jsxgraph.css" />
 <link rel="stylesheet" href="vendor/katex/katex.min.css" />
 <link rel="stylesheet" href="ui.css?v=20261026a" />
+<!-- 窄屏浮层（与手机端共用同一份文件；规则全部包在 @media max-width:760px 里，桌面零影响） -->
+<link rel="stylesheet" href="mobile.css?v=20261128a" />
 <link rel="stylesheet" href="skins.css?v=20261024e" />
 <script>
 /* 主题与皮肤要在首帧前定下来，否则会闪一下白底（口径见 SKIN-SYSTEM.md §3.3）。
@@ -39,6 +41,11 @@
   <header class="topbar">
     <div class="logo" id="btnHome" role="button" tabindex="0" title="回到首页（清空当前界面）"><img src="assets/icon-64.png" alt="" draggable="false" /></div>
     <div class="brand">何解</div>
+    <!-- 进入画布看题时，品牌位换成明确的「回到主页」（图标取自 IconPark · Home） -->
+    <button class="tbtn" id="btnBackHome" type="button" title="回到主页（清空当前界面）">
+      <svg class="ico" viewBox="0 0 48 48" aria-hidden="true"><path d="M9 18V42H39V18L24 6L9 18Z"/><path d="M19 29V42H29V29H19Z"/><path d="M9 42H39"/></svg>
+      回到主页
+    </button>
     <button class="chip" id="cfg" title="点击配置模型"><span class="dot"></span><span class="chip-t">未配置模型</span></button>
     <label id="gradeWrap" for="grade" title="按该年级的知识范围作答">年级
       <select id="grade" data-hjsel>
@@ -528,17 +535,19 @@
     <div class="mbody about-body">
       <div class="about-hero">
         <img class="about-logo" src="assets/icon-64.png" alt="" draggable="false" />
-        <div class="about-hero-t">
-          <b>何解</b><span class="ab-en">Hegy</span>
-        </div>
-        <p class="about-slogan">本地运行的 AI 动态几何解题器</p>
-        <div class="about-verline">
-          <span class="ab-label">当前版本</span>
-          <span class="ab-pill" id="aboutVer">—</span>
-          <span class="ab-pill accent" id="aboutNew" hidden></span>
-          <a class="ab-pill ab-sponsor-pill" id="aboutAfdian" href="#" target="_blank" rel="noopener" hidden title="爱发电 · 支持作者">
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg>爱发电
-          </a>
+        <div class="about-hero-tx">
+          <div class="about-hero-t">
+            <b>何解</b><span class="ab-en">Hegy</span>
+          </div>
+          <p class="about-slogan">本地运行的 AI 动态几何解题器</p>
+          <div class="about-verline">
+            <span class="ab-label">当前版本</span>
+            <span class="ab-pill" id="aboutVer">—</span>
+            <span class="ab-pill accent" id="aboutNew" hidden></span>
+            <a class="ab-pill ab-sponsor-pill" id="aboutAfdian" href="#" target="_blank" rel="noopener" hidden title="爱发电 · 支持作者">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg>爱发电
+            </a>
+          </div>
         </div>
       </div>
 
@@ -648,6 +657,31 @@
 <script src="skins.js?v=20261025e"></script>
 <script src="ui.js?v=20261025a"></script>
 <script src="solver.js?v=20261026a"></script>
+<script>
+/* 手机窄屏浮层（layers / mobile-ui / mobile-sheet / pages，与手机端共用同一份文件）。
+   只在 max-width:760px 匹配时按序加载（async=false 保证四个浮层之间的相对执行顺序，
+   与手机端 www 相同；about.js 与它们的先后互换无害——pages.js 只在点击时才调 window.HJAbout）。
+   桌面宽屏一行都不加载——layers.js 会覆盖桌面确认框，必须条件加载。
+   版本参数优先用 prepare.js 注入的 window.HEGY_STAMP（手机端每次打包换戳防 WebView 缓存）。 */
+(function () {
+  var MQ = window.matchMedia("(max-width: 760px)");
+  var FILES = ["layers.js", "mobile-ui.js", "mobile-sheet.js", "pages.js"];
+  function stamp() { return window.HEGY_STAMP || "20261128a"; }
+  function load() {
+    FILES.forEach(function (f) {
+      var s = document.createElement("script");
+      s.src = f + "?v=" + stamp();
+      s.async = false;               // 动态脚本按插入顺序执行
+      document.body.appendChild(s);
+    });
+  }
+  if (MQ.matches) load();
+  else if (MQ.addEventListener) MQ.addEventListener("change", function (e) { if (e.matches) load(); });
+})();
+</script>
 <script src="about.js?v=20261025c"></script>
+<!-- 新版设置页：桌面宽屏 / 在线版生效；手机 App 窄屏自动退出（settings.js 自检，
+     设置仍由 pages.js 的列表→子页接管），与上方窄屏浮层的条件加载互不影响 -->
+<script src="settings.js?v=20261128a"></script>
 </body>
 </html>

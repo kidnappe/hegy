@@ -348,6 +348,9 @@
     var s = String(body || "").toLowerCase();
     if (!s) return null;
     if (/context_length|maximum context|context window|too many tokens|reduce the length/.test(s)) return ["题目或图片太长", "超过了模型的上下文上限，精简题干或图片后重试"];
+    // 在线版自己的额度（site_quota_*）要排在服务商额度前面：两者都含 "quota"，但处理方式完全不同。
+    if (/site_quota|(今天|今日).{0,20}(次数|调用量)|(这一小时).{0,10}次数|额度已用完/.test(s)) return ["今日额度用完了", "本站给每个访客设了次数上限，明天再来或联系站点作者"];
+    if (/vision_unsupported|看不了图片/.test(s)) return ["这个模型看不了图", "把题目打成文字，或让站点换一个支持看图的模型"];
     if (/insufficient|balance|quota|billing|arrears|欠费|余额/.test(s)) return ["API 额度不足", "去服务商充值，或换一个有额度的 Key"];
     if (/invalid.*api.?key|incorrect api key|unauthorized|authentication|无效的令牌/.test(s)) return ["API Key 无效", "检查设置里的 Key 是否填错或已过期"];
     if (/model.*(not.*(found|exist)|unknown)|no such model|模型不存在/.test(s)) return ["模型名不对", "检查设置里的模型名是否和服务商提供的一致"];

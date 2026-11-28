@@ -40,7 +40,7 @@
 
   var CACHE_KEY = "hegy_about_releases_v1";
   var TTL = 30 * 60 * 1000;
-  var state = { wired: false, end: null, list: null, listErr: null };
+  var state = { wired: false, embedded: false, end: null, list: null, listErr: null };
   /* upd.latest：当前端有比本地版本更新的 Release 时填 tag（不含 mobile- 前缀），
      由 renderVer 计算；角标文案 / 启动红点都读它。 */
   var upd = { latest: "" };
@@ -58,6 +58,7 @@
     try {
       var q = new URLSearchParams(location.search).get("appv");
       if (q) return { v: q, end: "desktop" };
+      if (window.HEGY_ONLINE_VERSION) return { v: window.HEGY_ONLINE_VERSION, end: "desktop", online: true };
       if (window.HEGY_MOBILE_VERSION) return { v: window.HEGY_MOBILE_VERSION, end: "mobile" };
     } catch (e) {}
     return { v: "", end: isMobileUI() ? "mobile" : "desktop" };
@@ -246,7 +247,7 @@
     var cur = currentVersion();
     var el = $("aboutVer"), nw = $("aboutNew");
     if (!el) return;
-    el.textContent = cur.v ? ((cur.end === "mobile" ? "手机端 " : "电脑端 ") + "v" + cur.v) : "开发版";
+    el.textContent = cur.v ? ((cur.online ? "在线版 " : cur.end === "mobile" ? "手机端 " : "电脑端 ") + "v" + cur.v) : "开发版";
     if (nw) {
       var latest = "", rel = null;
       if (state.list && CFG.repo) {
@@ -282,6 +283,9 @@
 
   /* ---------- 打开 / 关闭（对齐既有弹层习惯：rAF 加 .show） ---------- */
   function open() {
+    /* 桌面 / 在线版：关于内容已内嵌进设置页（embed），不再有「关于弹窗」——
+       改道打开设置页的「关于」分类（红点、老手风琴入口都落到这里）。 */
+    if (state.embedded && window.HXSettings) { window.HXSettings.open("about"); return; }
     var m = $("aboutModal");
     if (!m) return;
     clearNewDot();
@@ -295,6 +299,24 @@
   function close() {
     var m = $("aboutModal");
     if (m) m.classList.remove("show");
+  }
+  /* ---------- 内嵌：把关于内容整体搬进设置页（桌面宽屏 / 在线版；手机 App 不调用） ----------
+     节点不重建：id 与 init() 绑好的事件全保留，renderVer / renderLog / renderLegal
+     照常工作（都是 id 定位）。搬空后的弹窗壳留在原处（手机 App 不受影响）。 */
+  function embed(host) {
+    if (!host) return false;
+    var body = document.querySelector("#aboutModal .about-body");
+    if (!body) return false;
+    if (body.parentNode !== host) {
+      host.appendChild(body);
+      state.embedded = true;
+    }
+    var cur = currentVersion();
+    setEnd(cur.end === "mobile" ? "mobile" : "desktop");
+    renderVer();
+    renderLegal();
+    loadLog(false);
+    return true;
   }
 
   /* ---------- 启动静默检查：有新版本 → 设置按钮红点 + 轻提示（不弹窗，不打扰） ----------
@@ -365,12 +387,14 @@
 
   function setEnd(end) {
     state.end = end;
-    var seg = document.querySelectorAll("#aboutModal .ab-seg button");
+    /* 不带 #aboutModal 前缀：桌面 / 在线版会把 .about-body 整体搬进设置页（embed），
+       节点和监听都在，只是不在弹窗里了；手机 App 不搬，仍走弹窗。 */
+    var seg = document.querySelectorAll(".ab-seg button");
     for (var i = 0; i < seg.length; i++) seg[i].classList.toggle("on", seg[i].dataset.end === end);
     renderLog();
   }
   function setPane(name) {
-    var tabs = document.querySelectorAll("#aboutModal .ab-tab button");
+    var tabs = document.querySelectorAll(".ab-tab button");
     for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle("on", tabs[i].dataset.pane === name);
     $("pane-log").hidden = name !== "log";
     $("pane-legal").hidden = name !== "legal";
@@ -448,5 +472,7 @@
   else init();
   setTimeout(checkOnBoot, 8000);   /* 启动静默检查（见上）：有新版本挂红点 + 轻提示 */
 
-  window.HJAbout = { open: open, close: close, reload: function () { loadLog(true); } };
+  // version()：给设置页「当前版本」等处取版本；embed()：把关于内容搬进设置页；
+  // clearNewDot()：设置页「关于」分类可见时消掉顶栏红点
+  window.HJAbout = { open: open, close: close, reload: function () { loadLog(true); }, version: currentVersion, embed: embed, clearNewDot: clearNewDot };
 })();

@@ -342,6 +342,7 @@
       if (t) t.textContent = on ? (c.model + " · 已配置") : "未配置模型";
       chip.title = on ? ("当前模型：" + c.model + "，点击修改") : "点击配置模型";
       chip.classList.toggle("on", on);
+      chip.classList.toggle("warn", !on);
     }
     // 设置弹窗里「模型配置」条目的摘要
     var sum = $("accModelSum");
@@ -390,8 +391,8 @@
     $("cfgMsg").className = "msg"; $("cfgMsg").textContent = p.base ? "已填入接口地址，点“获取列表”拉取该服务商的真实模型" : "";
   };
 
-  // which: "model" = 只展开模型配置；"all" = 两条都展开
-  function openModal(which) {
+  // 只回填字段；在线版的新设置页也直接用它（不涉及老弹窗的展开/显示）
+  function fillModelForm() {
     var c = loadCfg() || {};
     $("fBase").value = c.baseUrl || "";
     $("fKey").value = c.apiKey || "";
@@ -406,10 +407,20 @@
     presetSel.value = String(idx >= 0 ? idx : 0);
     $("fModel").placeholder = (idx >= 0 && PRESETS[idx].hint) ? PRESETS[idx].hint : "点“获取列表”，或手动输入模型名";
     $("cfgMsg").textContent = ""; $("cfgDetail").textContent = ""; hideMenu();
+  }
+  // which: "model" = 只展开模型配置；"all" = 两条都展开
+  function openModal(which) {
+    fillModelForm();
     histDirLoad();
     applyAcc(which === "all" ? "all" : "model");
     $("cfgModal").classList.add("show");
     if (which === "all") { try { $("cfgModal").querySelector(".modal").scrollTop = 0; } catch (e) {} }
+  }
+  // 「没有模型配置」时的统一入口：新版设置页（settings.js）在桌面宽屏与在线版注册了
+  // HXSettings，改道它的模型页；手机 App 窄屏没有 HXSettings，仍开 #cfgModal（pages.js 重排）
+  function openCfgUi() {
+    if (window.HXSettings) { window.HXSettings.open("model"); return; }
+    openModal("model");
   }
   // 设置条目展开策略：model = 只展开模型配置；all = 两条都展开
   function applyAcc(mode) {
@@ -930,12 +941,13 @@
   // Esc：按层级从上到下关闭一个（图片放大 > 日志 > 设置/历史 > 下拉菜单）
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
-    if ($("cropModal") && $("cropModal").classList.contains("show")) { cropClose(); return; }
-    if ($("lightbox").classList.contains("show")) { closeLightbox(); return; }
-    if ($("logModal") && $("logModal").classList.contains("show")) { closeLog(); return; }
-    if ($("aboutModal") && $("aboutModal").classList.contains("show")) { if (window.HJAbout) window.HJAbout.close(); return; }
-    if ($("cfgModal") && $("cfgModal").classList.contains("show")) { closeModal(); return; }
-    if ($("histModal") && $("histModal").classList.contains("show")) { closeHist(); return; }
+    function done() { e.preventDefault(); e.stopImmediatePropagation(); }
+    if ($("cropModal") && $("cropModal").classList.contains("show")) { cropClose(); done(); return; }
+    if ($("lightbox").classList.contains("show")) { closeLightbox(); done(); return; }
+    if ($("logModal") && $("logModal").classList.contains("show")) { closeLog(); done(); return; }
+    if ($("aboutModal") && $("aboutModal").classList.contains("show")) { if (window.HJAbout) window.HJAbout.close(); done(); return; }
+    if ($("cfgModal") && $("cfgModal").classList.contains("show")) { closeModal(); done(); return; }
+    if ($("histModal") && $("histModal").classList.contains("show")) { closeHist(); done(); return; }
   });
 
   // ================= 解题记录（落盘到磁盘文件夹，条数不限） =================
@@ -1626,8 +1638,9 @@
       updCount(); rWarn("");
       autoFixCount = 0;
       chatActive = null; chatWarn("");
+      chatTopOnce = true;
       renderResult(full);
-      $("status").textContent = "记录 " + fmtTime(full.ts) + (full.renderCode ? " · 脚本 " + full.renderCode.length + " 字节" : "") + (full.refined ? " · 已微调" : "");
+      $("status").textContent = (full.demo ? "演示示例" : "记录 " + fmtTime(full.ts)) + (full.renderCode ? " · 脚本 " + full.renderCode.length + " 字节" : "") + (full.refined ? " · 已微调" : "");
       closeHist();
     });
   }
@@ -1674,6 +1687,7 @@
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goHome(); }
     };
   }
+  if ($("btnBackHome")) $("btnBackHome").onclick = goHome;
   $("btnHistClose").onclick = closeHist;
   var histX = $("btnHistX");
   if (histX) histX.onclick = closeHist;
@@ -2241,13 +2255,16 @@
   window.HJ._styleLocked = function () { return !!verPreviewVid; };
   // 移动端设置页 / 首启向导用：复用同一套字段收集与静默保存
   window.HJ._cfgCollect = collect;
+  window.HJ._cfgFill = fillModelForm;
   window.HJ._cfgSaveQuiet = function () {
     var c = collect();
     if (c.baseUrl && c.apiKey && c.model) { saveCfg(c); return c; }
     return null;
   };
+  window.HJ._cfgClear = function () { saveCfg(null); fillModelForm(); };
   window.HJ._cfgModel = function () { return loadCfg(); };
   window.HJ._histCount = function () { return history.length; };
+  window.HJ._histDirLoad = histDirLoad;   // 新设置页「数据」页刷新记录目录状态
   window.HJ._renderHistory = renderHistory;
   window.HJ._imageCount = function () { return images.length; };
   window.HJ._cropLast = function () {
@@ -2741,7 +2758,7 @@
           entry.errTitle = errInfo({ error: entry.error, message: entry.message }).title;
           entry.errHint = errInfo({ error: entry.error, message: entry.message }).hint;
           taskSave(); renderPanel();
-          if (entry.error === "NO_CONFIG") { openModal(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; }
+          if (entry.error === "NO_CONFIG") { openCfgUi(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; }
           if (entry.opts.chat) { chatFail(entry, { error: entry.error, message: entry.message }); return; }
           if (!entry.opts.chat) unlockAnsEdit();
           if (entry.error !== "NO_CONFIG" && !entry.opts.auto) { $("status").textContent = "失败：" + entry.errTitle; }
@@ -2871,7 +2888,7 @@
   function hideReviewBar() { $("reviewBar").classList.remove("show"); }
   function snapshotRec(rec) {
     var o = {};
-    ["answer", "analysis", "questionText", "figureBox", "renderCode", "render3d", "style2d", "steps", "controls", "focusTargets", "subQuestions", "usage", "elapsedMs", "cost", "refined", "answerAdjusted", "answerNote", "givenAnswer", "givenScope", "givenQuestionIndex", "givenOption", "givenFromImage", "givenAnswerText", "promptVer", "promptHash", "promptChannel", "promptBytes", "routeExpected", "routeActual", "routeRetried", "routeIssue", "stepsMissing", "warnings"].forEach(function (k) { o[k] = rec ? rec[k] : undefined; });
+    ["answer", "analysis", "questionText", "figureBox", "renderCode", "render3d", "style2d", "steps", "controls", "focusTargets", "subQuestions", "usage", "elapsedMs", "cost", "refined", "answerAdjusted", "answerNote", "givenAnswer", "givenScope", "givenQuestionIndex", "givenOption", "givenFromImage", "givenAnswerText", "promptVer", "promptHash", "promptChannel", "promptBytes", "routeExpected", "routeActual", "routeRetried", "routeIssue", "stepsMissing", "warnings", "exportView"].forEach(function (k) { o[k] = rec ? rec[k] : undefined; });
     return o;
   }
 
@@ -3418,7 +3435,7 @@
       if (String(instruction).length > RIN_MAX) { rWarn("微调说明过长，最多 " + RIN_MAX + " 字"); return; }
     }
     var cfg = loadCfg();
-    if (!cfg || !cfg.baseUrl || !cfg.apiKey) { openModal(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; return; }
+    if (!cfg || !cfg.baseUrl || !cfg.apiKey) { openCfgUi(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; return; }
     if (!isAuto) {
       $("ansEditBtn").disabled = true; $("ansEditBtn").textContent = byAnswer ? "重画中…" : "微调中…";
     }
@@ -3486,6 +3503,99 @@
     $("chips").appendChild(b);
   });
   updCount();
+  // 演示示例：把内置记录灌进缓存后按正常路径打开（不写历史目录）。
+  // 数据来自 solver/demo-examples.json（在线版由 demo-online.js 拉取，
+  // 手机 App 随包内置），这里提供入口与条目渲染，示例逻辑不再散进各端。
+  window.HXDemoOpenRecord = function (rec) {
+    if (!rec || !rec.id) return false;
+    recCache[rec.id] = rec;
+    loadRecord(rec);
+    return true;
+  };
+  // 示例条目（hist-item 同款：缩略图 + 题干摘要 + 标签 + 箭头）。onOpen 在进入记录前
+  // 被调用（演示弹窗用来关弹窗；首页直接进记录，传 null）。返回 DOM 节点，调用方
+  // 可再设 --i 做列表渐入。
+  (function () {
+    var ICON_CLOCK = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+    var ICON_GRADE = '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>';
+    var ICON_DIM = '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>';
+    var ICON_IMG = '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>';
+    function plain(t) {
+      // 题干里的 LaTeX 只是给渲染器看的，列表里转成能读的纯文本
+      return String(t || "")
+        .replace(/\\[a-zA-Z]+/g, " ")
+        .replace(/[${}]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    function tag(icon, text, cls) {
+      var sp = document.createElement("span");
+      sp.className = "hist-tag" + (cls ? " " + cls : "");
+      sp.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icon + '</svg><span class="tg-t"></span>';
+      sp.lastChild.textContent = text;
+      return sp;
+    }
+    window.HXDemoItem = function (rec, onOpen) {
+      var item = document.createElement("div");
+      item.className = "hist-item demo-item";
+      item.tabIndex = 0;
+      item.setAttribute("role", "button");
+      var q = plain(rec.question || rec.questionText || "");
+      var snippet = q.slice(0, 100) || "[示例题]";
+      item.setAttribute("aria-label", "查看示例：" + snippet);
+
+      if (rec.thumb) {
+        var th = document.createElement("div");
+        th.className = "thumb-sm";
+        var im = document.createElement("img");
+        im.src = rec.thumb;
+        im.alt = "";
+        th.appendChild(im);
+        item.appendChild(th);
+      } else {
+        var ph = document.createElement("div");
+        ph.className = "thumb-sm none";
+        ph.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-box"/></svg>';
+        item.appendChild(ph);
+      }
+
+      var meta = document.createElement("div");
+      meta.className = "meta";
+      var qt = document.createElement("div");
+      qt.className = "qtext";
+      qt.textContent = snippet;
+      meta.appendChild(qt);
+
+      var tags = document.createElement("div");
+      tags.className = "hist-tags";
+      if (rec.elapsedMs != null) tags.appendChild(tag(ICON_CLOCK, (rec.elapsedMs / 1000).toFixed(1) + "s"));
+      tags.appendChild(tag(ICON_DIM, rec.render3d ? "立体 3D" : "平面 2D"));
+      if (rec.grade) tags.appendChild(tag(ICON_GRADE, rec.grade, "grade"));
+      if ((rec.images || []).length) tags.appendChild(tag(ICON_IMG, (rec.images || []).length + " 图"));
+      meta.appendChild(tags);
+      item.appendChild(meta);
+
+      var go = document.createElement("span");
+      go.className = "demo-go";
+      go.setAttribute("aria-hidden", "true");
+      go.innerHTML = '<svg viewBox="0 0 24 24"><use href="#i-chevron-right"/></svg>';
+      item.appendChild(go);
+
+      function open() {
+        if (typeof onOpen === "function") onOpen();
+        if (window.HXDemoOpenRecord) {
+          var copy;
+          try { copy = JSON.parse(JSON.stringify(rec)); } catch (e) { copy = rec; }
+          window.HXDemoOpenRecord(copy);
+        }
+      }
+      item.onclick = open;
+      item.onkeydown = function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+      };
+      return item;
+    };
+  })();
   window.SolverDebug = { scope: function () { return curRefineScope(); }, addImageFile: addImageFile, stageImageFile: stageImageFile, cropPending: cropOpenPending, cropOpen: cropOpen, figureCrop: cropOpenFigure, cropFigure: cropFigure, discardPending: discardPending, fitImage: fitImage, images: function () { return images; }, last: function () { return last; }, recId: function () { return lastHistoryId; }, versions: function () { var r = (last && last.result) || null; return r ? { list: verShape(r).slice(), currentVid: r.currentVid || 0 } : null; }, previewVid: function () { return verPreviewVid; }, renderQCard: renderQCard, anaSplit: anaSplit, anaHTML: anaHTML, review: function () { return pendingReview ? { recId: pendingReview.recId, refinedNext: pendingReview.refinedNext, target: pendingReview.target, givenAnswer: pendingReview.givenAnswer, questionIndex: pendingReview.questionIndex } : null; }, ansEdit: function () { return { open: ansEditIsOpen(), scope: ansEditScope, text: $("ansEditIn") ? $("ansEditIn").value : "" }; }, tasks: function () { return TASKS.map(function (t) { return { id: t.id, kind: t.kind, status: t.status, recId: t.recId, stage: t.stage, progress: t.progress, received: t.received, reasoning: t.reasoning || 0 }; }); }, chat: function () { return chatActive ? { recId: chatActive.recId, status: chatActive.status, text: chatActive.text, error: chatActive.error || "" } : null; } };
 
   // ================= 小题拆分（#6） =================
@@ -4160,6 +4270,23 @@
     window.addEventListener("resize", function () { qFloatClamp(tCard); qFloatClamp(fCard); });
   })();
 
+  function applyExportView(source) {
+    if (!window.HJ || !window.HJ.applyManualVisibility) return;
+    var rec = (last && last.result) || source || null;
+    var ev = (source && source.exportView) || (rec && rec.exportView);
+    if (!ev) return;
+    var vid = (source && source.vid != null) ? source.vid : (rec && rec.currentVid);
+    var key = String(vid != null ? vid : "base");
+    if (rec) {
+      if (String(rec.__exportViewApplied || "") === key) return;
+      rec.__exportViewApplied = key;
+    }
+    var state = ev.versions ? (ev.versions[key] || ev.versions.base) : ev;
+    if (state) {
+      try { window.HJ.applyManualVisibility(state); } catch (e) { console.warn("applyExportView", e); }
+    }
+  }
+
   function renderResult(r) {
     ansEditClose();
     subQs = r.subQuestions || null; subIdx = -1;
@@ -4175,6 +4302,7 @@
     renderQCard(r);
     setMeta(r.elapsedMs, r.usage, last && last.cfg && last.cfg.model, last && last.cfg);
     if (r.render3d) render3d(r.render3d); else render(r.renderCode || "", r);
+    applyExportView(r);
     renderVersions();
     renderChat(r);
     var note = [];
@@ -4333,6 +4461,7 @@
   var CHAT_HINT = "只回答问题，不改图形；要改图请用下方「微调」";
   var chatActive = null;   // {recId, text, status:"running"|"error", error, entry}
   var chatOpen = true;     // 追问卡片展开/收起（全局偏好，刷新后记住）
+  var chatTopOnce = false; // 刚从记录载入：追问列表回到第一轮，而不是跳到最新一条
   try { chatOpen = localStorage.getItem("solver_chat_open_v1") !== "0"; } catch (e) {}
   function applyChatOpen() {
     var card = $("chatCard"), b = $("chatFold");
@@ -4450,7 +4579,8 @@
     $("chatSend").disabled = running;
     $("chatStop").style.display = running ? "" : "none";
     chatResize();
-    setTimeout(chatScroll, 0);
+    if (chatTopOnce) { chatTopOnce = false; setTimeout(function () { list.scrollTop = 0; }, 0); }
+    else setTimeout(chatScroll, 0);
   }
   function chatSend() {
     if (!last || !last.result || !lastHistoryId) { $("status").textContent = "请先解一道题，再追问"; return; }
@@ -4461,7 +4591,7 @@
     var be = badInput(text);
     if (be) { chatWarn(be); $("chatIn").focus(); return; }
     var cfg = loadCfg();
-    if (!cfg || !cfg.baseUrl || !cfg.apiKey) { openModal(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; return; }
+    if (!cfg || !cfg.baseUrl || !cfg.apiKey) { openCfgUi(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; return; }
     var recId = lastHistoryId;
     var r = last.result;
     var arr = chatArr(r).slice();
@@ -4659,6 +4789,8 @@
     if (s) s.style.display = (t === "dark" ? "" : "none");
     var b = $("btnTheme");
     if (b) b.title = (t === "dark" ? "切换到日间模式" : "切换到夜间模式");
+    // 原生状态栏 / 导航栏图标跟随应用内主题（Android 通过 MainActivity 暴露的桥）
+    try { if (window.HJSystemBars && window.HJSystemBars.setDark) window.HJSystemBars.setDark(t === "dark"); } catch (e0) {}
     // themeToggle 走 View Transition 时本函数在下一帧才执行；任何「点完立刻读
     // data-theme」的调用方（手机设置页）都会读到旧值、把切换方向弄反——
     // 统一广播，让它们监听这个事件再刷新自己的选中态
@@ -4901,7 +5033,7 @@
       if (ge) { ansPreHint(ge); ansPreOpen(); return; }
     }
     var cfg = loadCfg();
-    if (!cfg || !cfg.baseUrl || !cfg.apiKey) { openModal(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; return; }
+    if (!cfg || !cfg.baseUrl || !cfg.apiKey) { openCfgUi(); $("cfgMsg").className = "msg bad"; $("cfgMsg").textContent = "请先配置模型"; return; }
     var body = { question: q, images: images.slice(), grade: gradeGet(), dim: dimGet(), view: viewGet(), config: cfg, stream: true };
     if (given) body.givenAnswer = given;
     if (ansPreImg) body.answerImages = [ansPreImg];
@@ -5278,6 +5410,8 @@
       ".exp-objs-tg .cnt{font-size:11px;color:#8a9099;font-weight:400}" +
       ".exp-objs-reset{flex:0 0 auto;font-family:inherit;font-size:11px;padding:2px 8px;border:1px solid #d8dbe3;border-radius:6px;background:#fff;color:#5b5bd6;cursor:pointer}" +
       ".exp-objs-reset:hover{background:#eef0ff;border-color:#5b5bd6}" +
+      ".exp-objs-save{flex:0 0 auto;font-family:inherit;font-size:11px;padding:2px 8px;border:1px solid #d8dbe3;border-radius:6px;background:#fff;color:#5b5bd6;cursor:pointer}" +
+      ".exp-objs-save:hover{background:#eef0ff;border-color:#5b5bd6}" +
       ".exp-objs-bd{border-top:1px solid #e8ebf2}" +
       ".exp-objs-bd[hidden]{display:none}" +
       ".exp-objs-tip{font-size:11px;color:#98a0ad;line-height:1.5;padding:6px 10px 4px}" +
@@ -5593,6 +5727,51 @@
     // 只往上叠一层 false，绝不把步骤/小问自动隐藏的对象强行翻出来。
     var objItems = [], objApi = null, objsOpen = false, manualHidden = {};
     var objMo = null, objMoT = null;
+    // 导出页的静态底稿：保存显隐时用它重新生成一份 HTML，避免把运行时 SVG/面板一起写进去。
+    var PRISTINE = null;
+    try {
+      PRISTINE = document.documentElement.cloneNode(true);
+      ["actbar", "err", "expVerTabs", "expSubTabs", "expSteps", "expCtrls", "expObjs"].forEach(function (id) {
+        var n = PRISTINE.querySelector("#" + id);
+        if (n) n.innerHTML = "";
+      });
+      var pst = PRISTINE.querySelector("#stage");
+      if (pst) pst.innerHTML = '<div id="ggb-canvas" class="jxgbox" style="position:absolute;inset:0"></div>';
+    } catch (e) { PRISTINE = null; }
+
+    function viewKey(vid) {
+      var v = (vid != null) ? vid : curVer;
+      if (v == null || v === -1 || v === "") return "base";
+      return String(v);
+    }
+    function readView(vid) {
+      var ev = BASE.exportView;
+      if (!ev || typeof ev !== "object") return null;
+      var key = viewKey(vid);
+      if (ev.versions) return ev.versions[key] || ev.versions.base || null;
+      return ev;
+    }
+    function loadManual(vid) {
+      manualHidden = {};
+      var s = readView(vid);
+      if (!s) return;
+      (s.hidden2d || []).forEach(function (n) { manualHidden[String(n)] = true; });
+      (s.hidden3d || []).forEach(function (n) { manualHidden[String(n)] = true; });
+    }
+    function saveManual() {
+      if (!BASE.exportView || typeof BASE.exportView !== "object") BASE.exportView = {};
+      if (!BASE.exportView.versions) {
+        var legacy = (BASE.exportView.hidden2d || BASE.exportView.hidden3d) ? BASE.exportView : null;
+        BASE.exportView = { versions: legacy ? { base: legacy } : {} };
+      }
+      var s = { hidden2d: [], hidden3d: [] };
+      Object.keys(manualHidden).forEach(function (k) {
+        (is3d ? s.hidden3d : s.hidden2d).push(String(k));
+      });
+      var key = viewKey();
+      if (s.hidden2d.length || s.hidden3d.length) BASE.exportView.versions[key] = s;
+      else delete BASE.exportView.versions[key];
+    }
 
     // ---- 名字/颜色小工具（导出页没有 ui.js，必须自包含）----
     function plainName(t) {
@@ -5684,6 +5863,7 @@
       subUnion = {}; stepUnion = {}; ctlUnion = {}; scopeMap = {}; shownMap = {}; ctlHidden = {};
       orig2d = {}; orig3d = {};
       manualHidden = {}; objItems = []; objApi = null;
+      loadManual(v ? v.vid : curVer);
     }
     function renderVerTabs() {
       var host = el("expVerTabs"); if (!host) return;
@@ -5728,6 +5908,7 @@
     function switchVersion(vid) {
       if (String(vid) === String(curVer)) return;
       var v = getVersion(vid); if (!v) return;
+      saveManual();
       curVer = v.vid;
       setVersionData(v);
       renderVerTabs();
@@ -6051,6 +6232,38 @@
       }
       renderObjsBox();
     }
+    function saveViewHtml(btn) {
+      if (!PRISTINE) { if (btn) btn.textContent = "无法保存"; return; }
+      saveManual();
+      var clone = PRISTINE.cloneNode(true);
+      var payload = JSON.stringify(BASE)
+        .replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+      var scripts = clone.querySelectorAll("script");
+      for (var i = 0; i < scripts.length; i++) {
+        var t = scripts[i].textContent || "";
+        var a = t.indexOf("var HJ_REC=");
+        if (a < 0) continue;
+        var b = t.indexOf(";\nvar ", a);
+        if (b < 0) b = t.indexOf(";\n", a);
+        if (b < 0) continue;
+        scripts[i].textContent = t.slice(0, a) + "var HJ_REC=" + payload + t.slice(b);
+        break;
+      }
+      var blob = new Blob(["<!doctype html>\n" + clone.outerHTML], { type: "text/html;charset=utf-8" });
+      var a2 = document.createElement("a");
+      var url = URL.createObjectURL(blob);
+      a2.href = url;
+      a2.download = "geometry_view_" + Date.now() + ".html";
+      document.body.appendChild(a2);
+      a2.click();
+      a2.remove();
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+      if (btn) {
+        var old = btn.textContent;
+        btn.textContent = "已保存";
+        setTimeout(function () { btn.textContent = old; }, 1200);
+      }
+    }
     function renderObjsBox() {
       var host = el("expObjs"); if (!host) return;
       if (!objItems.length) { host.style.display = "none"; host.innerHTML = ""; return; }
@@ -6060,14 +6273,16 @@
           '<button type="button" class="exp-objs-tg" aria-expanded="' + (objsOpen ? "true" : "false") + '">' +
             '<span class="ar">' + (objsOpen ? "▾" : "▸") + '</span>对象显隐 <span class="cnt">' + objItems.length + '</span>' +
           '</button>' +
+          '<button type="button" class="exp-objs-save">保存显隐</button>' +
           '<button type="button" class="exp-objs-reset">恢复自动</button>' +
         '</div>' +
         '<div class="exp-objs-bd"' + (objsOpen ? "" : " hidden") + '>' +
-          '<div class="exp-objs-tip">仅影响本次查看，不改动图形本身</div>' +
+          '<div class="exp-objs-tip">手动显隐会随「保存显隐」写入这份离线文件</div>' +
           '<div class="exp-objs-list"></div>' +
         '</div>';
       var tg = host.querySelector(".exp-objs-tg");
       var rs = host.querySelector(".exp-objs-reset");
+      var sv = host.querySelector(".exp-objs-save");
       var bd = host.querySelector(".exp-objs-bd");
       var list = host.querySelector(".exp-objs-list");
       tg.onclick = function () {
@@ -6078,6 +6293,7 @@
         syncObjs();
       };
       rs.onclick = function () { resetManual(); };
+      sv.onclick = function () { saveViewHtml(sv); };
       objItems.forEach(function (o) {
         var row = document.createElement("div");
         row.className = "exp-obj";
@@ -6161,6 +6377,7 @@
           apply2d();
         }
       }
+      saveManual();
       syncObjs();
     }
     function locateObj(o) {
@@ -6203,6 +6420,7 @@
           });
         }
       } else apply2d();
+      saveManual();
       syncObjs();
     }
     function installObjWatch() {
@@ -6286,8 +6504,16 @@
       givenAnswerText: r.givenAnswerText || "",
       versions: (r.versions && r.versions.length) ? r.versions : undefined,
       currentVid: (r.versions && r.versions.length) ? (r.currentVid || r.versions[r.versions.length - 1].vid) : undefined,
+      exportView: r.exportView || null,
       chat: (Array.isArray(r.chat) && r.chat.length) ? r.chat : undefined
     };
+    // 把应用里当前的手动显隐状态写进导出记录；导出页按版本保存，拖回应用后恢复。
+    var __mv = window.HJ && window.HJ.getManualVisibility ? window.HJ.getManualVisibility() : null;
+    if (__mv && (__mv.hidden2d.length || __mv.hidden3d.length)) {
+      hjRec.exportView = hjRec.exportView || {};
+      if (!hjRec.exportView.versions) hjRec.exportView = { versions: { base: hjRec.exportView } };
+      hjRec.exportView.versions[String(hjRec.currentVid != null ? hjRec.currentVid : "base")] = __mv;
+    }
     // 题图形状：优先按 figureBox 裁出原图里的图形区域（导出页离线也能单独显示题图）
     var figImgs = (L.images || []).filter(function (u) { return /^data:image\//.test(String(u)); });
     var figIdx = (r.figureBox && typeof r.figureBox.image === "number" && figImgs[r.figureBox.image]) ? r.figureBox.image : 0;
@@ -6358,7 +6584,7 @@
     var c0 = loadCfg();
     var ready0 = !!(c0 && c0.baseUrl && c0.apiKey && c0.model);
     if (!ready0) {
-      openModal("model");
+      openCfgUi();
       // 空配置先落到第一个真实服务商（与手机端首启向导一致），别让用户对着空下拉发呆
       if (!c0 || !c0.baseUrl) { if (presetSel.options.length > 1) { presetSel.value = "1"; presetSel.onchange(); } }
       var m0 = $("cfgMsg");

@@ -791,6 +791,9 @@
   }
   function toggleObject(o) {
     var v = !o.visible;
+    var key = String(o.key);
+    var manual = OBJ.source === "2d" ? VIEW.manual2d : VIEW.manual3d;
+    if (v) delete manual[key]; else manual[key] = true;
     if (OBJ.source === "2d") {
       (o.raw || []).forEach(function (e) { try { e.setAttribute({ visible: v }); } catch (er) {} });
       try { window.board.update(); } catch (er) {}
@@ -806,6 +809,8 @@
   // applyView 恢复时按"隐藏前的原始可见性"来，这里只负责清掉用户造成的隐藏。
   function resetAllVisible() {
     window.HJ._ctlHidden = {};
+    VIEW.manual2d = {};
+    VIEW.manual3d = {};
     var host = $("ctlHost");
     if (host) Array.prototype.forEach.call(host.querySelectorAll(".sw"), function (r) { r.classList.add("on"); });
     (OBJ.items || []).forEach(function (o) {
@@ -879,7 +884,8 @@
     if (desc) {
       var html = s ? (window.mathHTML ? window.mathHTML(s.description || "") : (s.description || "")) : "";
       desc.innerHTML = html;
-      if (!html) desc.classList.remove("show");
+      if (html) desc.classList.add("show");
+      else desc.classList.remove("show");
     }
   }
   function setStep(k) {
@@ -1035,6 +1041,9 @@
   function showWelcome(on) {
     var w = $("welcome");
     if (w) w.classList.toggle("hidden", !on);
+    // 有图在画布上时（欢迎页收起），左上角品牌换成「回到主页」按钮
+    var app = $("app");
+    if (app) app.classList.toggle("detail", !on);
   }
 
   function notify(text) {
@@ -1104,6 +1113,7 @@
       _bbox0 = null;
       try { if (window.board) _bbox0 = window.board.getBoundingBox().slice(); } catch (e) {}
       VIEW.hid2d = {};            // 新一次渲染：上一张图记下的「隐藏前状态」全部作废
+      VIEW.manual2d = {};         // 逐对象手动隐藏也属于上一张图
       refresh2D();
       HJ._focusTargets = (result && result.focusTargets) || [];
       // 步骤
@@ -1134,6 +1144,7 @@
       OBJ.source = "3d";
       _bbox0 = null;
       VIEW.hid3d = {};
+      VIEW.manual3d = {};
       // 上一张 2D 记录的脚本按钮不能留在 3D 的解答浮层里
       var sui = $("scriptUi"); if (sui) sui.innerHTML = "";
       var api = window.GGB3D && window.GGB3D.getApi ? window.GGB3D.getApi() : null;
@@ -1159,6 +1170,7 @@
       var d = $("stepdesc"); if (d) { d.classList.remove("show"); d.innerHTML = ""; }
       var w = $("scriptUi"); if (w) w.innerHTML = "";
       VIEW.scope = null; VIEW.union = null; VIEW.hid2d = {}; VIEW.hid3d = {};
+      VIEW.manual2d = {}; VIEW.manual3d = {};
       showWelcome(true);
     },
 
@@ -1166,6 +1178,16 @@
     // all = 所有小问 target 的并集，只有并集里的元素才允许被本维度隐藏
     setSubScope: function (cur, all) { setSubScope(cur, all); },
     setView: function () { applyView(); },
+    getManualVisibility: function () {
+      return { hidden2d: Object.keys(VIEW.manual2d), hidden3d: Object.keys(VIEW.manual3d) };
+    },
+    applyManualVisibility: function (state) {
+      VIEW.manual2d = {};
+      VIEW.manual3d = {};
+      ((state && state.hidden2d) || []).forEach(function (n) { VIEW.manual2d[String(n)] = true; });
+      ((state && state.hidden3d) || []).forEach(function (n) { VIEW.manual3d[String(n)] = true; });
+      applyView();
+    },
     _measureAll: function () {
       return MEASURE_ALL.map(function (m) { return { label: m.label, text: m.text, scopeName: m.scopeName || "" }; });
     },
@@ -1202,7 +1224,7 @@
      避免各自 set 一遍互相覆盖。只还原「本层隐藏过」的元素：
      脚本自己设成 visible:false 的对象不碰，测量文字也不碰。
      ========================================================= */
-  var VIEW = { scope: null, union: null, hid2d: {}, hid3d: {} };
+  var VIEW = { scope: null, union: null, hid2d: {}, hid3d: {}, manual2d: {}, manual3d: {} };
   var MEASURED = [];
   var MEASURE_ALL = [];
 
@@ -1232,6 +1254,7 @@
     var st = stepState(), want = {}, n;
     var ctl = ctlHiddenOf();
     for (n in ctl) want[n] = true;                                  // 开关手动隐藏
+    for (n in VIEW.manual2d) want[n] = true;                        // 对象面板逐对象手动隐藏
     if (VIEW.scope) for (n in (VIEW.union || {})) { if (!VIEW.scope[n]) want[n] = true; }  // 不属于本小问
     if (st.k >= 0) for (n in st.ref) { if (!st.shown[n]) want[n] = true; }                 // 步骤还没走到
     // 测量文字由测量卡统一管，视图层不碰
@@ -1279,6 +1302,7 @@
     var st = stepState(), want = {}, n, sref = api.stepEls || {};
     var ctl = ctlHiddenOf();
     for (n in ctl) want[n] = true;                                                          // 开关手动隐藏
+    for (n in VIEW.manual3d) want[n] = true;                                                // 对象面板逐对象手动隐藏
     if (VIEW.scope) for (n in (VIEW.union || {})) { if (!VIEW.scope[n]) want[n] = true; }    // 不属于本小问
     if (st.k >= 0) for (n in sref) { if (!st.shown[n]) want[n] = true; }                     // 步骤还没走到
     Object.keys(want).forEach(function (id) {
@@ -2550,7 +2574,10 @@
 
     // 收起后从边缘点击恢复：双击分隔条区域或点状态栏
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && (LAYOUT.leftCollapsed || LAYOUT.rightCollapsed)) {
+      if (e.key !== "Escape") return;
+      // 弹窗 / 灯箱自己会处理 Esc；这里不能再顺手展开左右栏
+      if (document.querySelector(".overlay.show, #lightbox.show")) return;
+      if (LAYOUT.leftCollapsed || LAYOUT.rightCollapsed) {
         LAYOUT.leftCollapsed = false; LAYOUT.rightCollapsed = false; saveLayout(); applyLayout();
       }
     });

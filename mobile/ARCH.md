@@ -2,6 +2,7 @@
 
 > 2026-10-22 起。方案依据 `../MOBILE-BACKEND-PLAN.md`（§8.1 PoC 结论）。
 > 本目录是**新开发的移动端工程**，不改 `../solver/` 的桌面行为（例外：`core.js` 抽取见 §3；
+> 窄屏浮层五件套 2026-11-28 起并入 `../solver/` 根、web 窄屏共用，见 §1；
 > 框选页「重拍」通过 `window.HJSystemCamera` 调系统相机，桌面无该对象时行为不变）。
 
 ---
@@ -11,18 +12,23 @@
 ```
 Capacitor WebView
   └─ www/                    ← 由 tools/prepare.js 生成（solver/ + src/ 拼装）
-       index.html            ← 桌面同一份，只在 head 里多两行（mobile.css / mobile 脚本）
+       index.html            ← 桌面同一份；窄屏浮层的引用与条件加载 loader 已内置在 solver/index.html
        solver.js ui.js …     ← 除 cropRetake 的相机 hook 外原样
+       mobile.css            ← ┐ 窄屏浮层五件套（2026-11-28 起在 solver/ 根，
+       mobile-ui.js          ← │ web 窄屏与手机端共用同一份源）：
+       mobile-sheet.js       ← │ B′ 两层浮层（拖拽/三档吸附/对象页/首页）、
+       pages.js              ← │ 更多面板与顶栏重排、设置/历史/日志/关于/裁剪整页、
+       layers.js             ← ┘ 返回栈、Material 对话框、键盘 inset
        core.js               ← 纯逻辑（提示词拼装 / payload / 校验 / 归一化 / 错误分类）
        localapi.js           ← 把 serve.js 的 /api/* 在进程内实现一遍
        bridge/{http,store,cfg}.js
-       boot.js               ← patch window.fetch + window.EventSource → localapi
+       boot.js               ← patch window.fetch + window.EventSource → localapi（唯一留在 mobile/src/overlay/ 的文件）
 ```
 
 **关键决定：不改 solver.js，改它的"插座"。**
 `boot.js` 在 `ui.js`/`solver.js` 之前接管 `window.fetch` 与 `window.EventSource`，
 凡 `/api/*` 一律转给 `localapi.js`，其余（静态文件）走原生 fetch。
-所以桌面 5181 行 solver.js、1789 行 ui.js、导出页全部原样复用。
+所以桌面的 solver.js、ui.js 和导出页全部原样复用。
 
 ---
 
@@ -133,10 +139,15 @@ const HXCore = window.HXCore.create({ prompt, chatPrompt, example });
 | 线 | 只许改 | 不许碰 |
 |---|---|---|
 | 后端 | `mobile/src/core.js`、`mobile/src/localapi.js`、`mobile/src/bridge/*`、`mobile/tools/selfcheck-backend.js`、`../solver/core.js`、`../solver/serve.js` | `mobile/src/overlay/*`、`mobile/www/*`、`../solver/solver.js`、`../solver/ui.*`、`../solver/index.html` |
-| UI | `mobile/src/overlay/mobile.css`、`mobile/src/overlay/mobile-ui.js`、`mobile/tools/ui-harness.js` | `mobile/src/*.js`、`mobile/src/bridge/*`、`mobile/www/*`、`../solver/*` |
+| UI | `../solver/` 根的窄屏浮层五件套（`mobile.css`、`mobile-ui.js`、`mobile-sheet.js`、`pages.js`、`layers.js`）、`mobile/tools/ui-harness.js`、`mobile/tools/pages-harness.js` | `mobile/src/*.js`、`mobile/src/bridge/*`、`mobile/www/*`、`../solver/*`（上述五件套除外） |
 | 集成 | `mobile/tools/prepare.js`、`mobile/src/overlay/boot.js`、`package.json`、`capacitor.config.json`、android 构建 | — |
 
 `www/` 是生成物（`node tools/prepare.js`），**任何人不许手改**，也不进 git。
+
+2026-11-28 起 www 白名单多了两个 solver 文件：
+`settings.js`（新版设置页，App 窄屏自检退出不生效，设置仍走 pages.js 列表→子页）和
+`demo-examples.json`（≈1.5 MB，首页「试试这些」的演示示例数据，与在线版同一份；
+数据加载失败会自动退回「点卡片填题目」的模板卡）。
 
 ---
 
