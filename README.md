@@ -8,7 +8,7 @@
 
 本地运行的 AI 动态几何解题器 · 不注册 · 无遥测 · 免构建
 
-<img src="https://img.shields.io/badge/%E7%94%B5%E8%84%91%E7%AB%AF-1.2.2-6e56cf?style=flat-square" alt="电脑端版本" /> <img src="https://img.shields.io/badge/%E6%89%8B%E6%9C%BA%E7%AB%AF-1.2.2-3ddc84?style=flat-square&logo=android&logoColor=white" alt="手机端版本" /> <img src="https://img.shields.io/badge/license-AGPL--3.0-1f6feb?style=flat-square" alt="许可证" /> <img src="https://img.shields.io/badge/node-%E2%89%A5%2018-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js" /> <a href="https://github.com/kidnappe/hegy/actions/workflows/ci.yml"><img src="https://github.com/kidnappe/hegy/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+<img src="https://img.shields.io/badge/%E7%94%B5%E8%84%91%E7%AB%AF-1.2.4-6e56cf?style=flat-square" alt="电脑端版本" /> <img src="https://img.shields.io/badge/%E6%89%8B%E6%9C%BA%E7%AB%AF-1.2.4-3ddc84?style=flat-square&logo=android&logoColor=white" alt="手机端版本" /> <img src="https://img.shields.io/badge/license-AGPL--3.0-1f6feb?style=flat-square" alt="许可证" /> <img src="https://img.shields.io/badge/node-%E2%89%A5%2018-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js" /> <a href="https://github.com/kidnappe/hegy/actions/workflows/ci.yml"><img src="https://github.com/kidnappe/hegy/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 
 <a href="https://kidnappe.github.io/hegy/">发布页</a> · <a href="https://github.com/kidnappe/hegy/releases">下载</a> · <a href="docs/DEVELOPMENT.md">开发文档</a> · <a href="STYLE.md">产品与风格</a> · <a href="CONTRIBUTING.md">参与贡献</a>
 
@@ -97,9 +97,9 @@
 
 | 平台 | 文件 | 体积 | 说明 |
 |---|---|---|---|
-| Windows x64 | [`hegy-1.2.2-setup-x64.exe`](https://github.com/kidnappe/hegy/releases/latest) | 65 MB | 安装版，带开始菜单与卸载项 |
-| Windows x64 | [`hegy-1.2.2-portable-x64.exe`](https://github.com/kidnappe/hegy/releases/latest) | 91 MB | 便携版，双击即用；用户数据放在 exe 同目录 `HegyData/` |
-| Android 7.0+ | [`hegy-1.2.2-android-release.apk`](https://github.com/kidnappe/hegy/releases/tag/mobile-v1.2.2) | 4.8 MB | 正式签名，侧载安装 |
+| Windows x64 | [`hegy-1.2.3-setup-x64.exe`](https://github.com/kidnappe/hegy/releases/latest) | 65 MB | 安装版，带开始菜单与卸载项 |
+| Windows x64 | [`hegy-1.2.3-portable-x64.exe`](https://github.com/kidnappe/hegy/releases/latest) | 91 MB | 便携版，双击即用；用户数据放在 exe 同目录 `HegyData/` |
+| Android 7.0+ | [`hegy-1.2.3-android-release.apk`](https://github.com/kidnappe/hegy/releases/tag/mobile-v1.2.3) | 4.8 MB | 正式签名，侧载安装 |
 
 每次发布都附带 `SHA256SUMS.txt`，下载后可自行校验。所有版本见 [Releases](https://github.com/kidnappe/hegy/releases)；想看界面和更新说明，去[发布页](https://kidnappe.github.io/hegy/)。
 
@@ -203,6 +203,9 @@ solver/                 应用本体：浏览器界面 + 本地 Node 服务
   serve.js              静态文件 + /api/* + SSE + 记录落盘
   solver.js             解题流程、渲染、导出、历史、微调
   ui.js / ui.css        界面布局、对象面板、步骤条、设置
+  mobile.css / layers.js / mobile-ui.js / mobile-sheet.js / pages.js
+                        窄屏浮层（≤760px 自动启用，web 与手机端共用同一份）：
+                        B′ 布局、⋯ 更多面板、设置/历史/日志整页、返回栈与对话框
   skins.js / skins.css  皮肤运行时：三套皮肤 × 日夜
   geometry.js           自研几何计算库（window.HexMath）
   shim.js               兼容层：GGBBoard → JSXGraph，GGBMath → HexMath
@@ -211,7 +214,7 @@ solver/                 应用本体：浏览器界面 + 本地 Node 服务
   vendor3d/             three.js / OrbitControls / 3D 渲染内核
 
 desktop/                Electron 外壳与 electron-builder 配置
-mobile/                 Android 壳（Capacitor）：src/ 手机界面 + android/ 工程
+mobile/                 Android 壳（Capacitor）：src/ 本地 API 接管（boot / localapi / bridge）+ android/ 工程
 release-page/           发布页（GitHub Pages 静态站）
 docs/                   开发文档、发布流程、截图
 tools/                  Windows + Edge 的测试 / 截图脚本
@@ -245,12 +248,14 @@ npm test          # 基础自检：文件完整性 + JS 语法 + 渲染/导出�
 ```bash
 cd desktop
 npm install
-npm start          # 开发态启动 Electron
-npm run dist       # Windows x64 安装版 + 便携版
-npm run dist:arm64 # Windows ARM64
+npm start              # 开发态启动 Electron
+npm run dist           # Windows x64 便携版
+npm run dist:installer # Windows x64 安装版（NSIS）
+npm run dist:all       # Windows x64 安装版 + 便携版
+npm run dist:arm64     # Windows ARM64 便携版（1.2.3 未发布该资产）
 ```
 
-产物在 `desktop/dist/`（已忽略）。手机端构建流程见 [`mobile/ARCH.md`](mobile/ARCH.md)，发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+本地产物名是 `何解-<version>-便携版.exe` / `何解-<version>-安装版.exe`；上传到 GitHub Release 时按 `hegy-<version>-portable-x64.exe` / `hegy-<version>-setup-x64.exe` 命名。产物在 `desktop/dist/`（已忽略）。手机端构建流程见 [`mobile/ARCH.md`](mobile/ARCH.md)，发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。
 
 开发约定：
 
@@ -298,7 +303,7 @@ npm run dist:arm64 # Windows ARM64
 ## 已知限制
 
 - AI 生成的答案与图形都可能出错，重要结论请自行复核。
-- 桌面打包面向 Windows x64 / ARM64；macOS / Linux 未配置。
+- 桌面打包脚本支持 Windows x64 / ARM64；1.2.3 发布资产仅 x64，macOS / Linux 未配置。
 - 测试与截图脚本以 Windows + Edge 为主，跨平台支持还不完整。
 - 手机端是非流式请求，长题推理期间只有阶段提示，没有逐字输出。
 - 安装版约 65 MB、便携版约 91 MB（Electron 26.6），体积随 Electron 版本变化。
@@ -322,7 +327,13 @@ Copyright (C) 2026 zhouxuan and Hegy contributors.
 
 本项目以 **[GNU AGPL-3.0-only](LICENSE)** 授权发布：可以自由使用、修改、分发，包括商业使用；分发修改版时要保留版权声明并以同一许可证授权；**如果你改了它并作为网络服务提供给他人，必须向这些用户提供对应的完整源码**（AGPL 第 13 条）。只是在自己电脑上用，通常不产生额外义务。
 
-第三方组件各按其自身许可证授权（见下表与 [`solver/vendor/LICENSES.md`](solver/vendor/LICENSES.md)），不受本项目许可证影响。提交 PR 即表示同意以 AGPL-3.0 授权你的贡献。
+### 商业授权与商标
+
+- 开源版本**永久免费**，个人、学习、教学与非营利用途无需任何授权。
+- 若你的场景是**闭源商业集成**（不愿按 AGPL 开源自己的定制改动，或需要脱离 AGPL 约束的 OEM / 定制发行），需要单独的商业授权：请通过 [GitHub Issues](https://github.com/kidnappe/hegy/issues) 联系作者，一事一议。
+- 「何解」「Hegy」名称与项目图标**不随代码授权**（商标保留所有权利）：任何分发与二次开发必须指明来源，不得用本项目名称与图标推广未经授权的商业版本。
+
+第三方组件各按其自身许可证授权（见下表与 [`solver/vendor/LICENSES.md`](solver/vendor/LICENSES.md)），不受本项目许可证影响。提交 PR 即表示同意以 AGPL-3.0 授权你的贡献，**并同意作者可将该贡献用于商业授权版本**。
 
 ---
 

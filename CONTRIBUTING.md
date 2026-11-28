@@ -93,15 +93,12 @@ chore: 更新第三方许可说明
 - [ ] 没有提交密钥、记录、构建产物或大体积素材
 - [ ] 新增/修改的提示词规则已同步 `prompt-rules.md`
 - [ ] 如改了 `/api/*`，同步检查 `serve.js` 与前端调用方
-- [ ] 如引入第三方代码 / 字体 / 素材，已更新 `solver/vendor/LICENSES.md` 并确认许可兼容
 
 ---
 
 ## 许可证
 
-本项目采用 **AGPL-3.0-only**，完整条款见根目录 [`LICENSE`](LICENSE)。
-
-提交 PR 即表示你同意该贡献以 AGPL-3.0-only 授权给本项目及其他使用者。引入第三方代码、字体或素材时，请同时更新 [`solver/vendor/LICENSES.md`](solver/vendor/LICENSES.md)，并确认其许可与 AGPL-3.0 兼容。
+项目以 [GNU AGPL-3.0](LICENSE) 授权。提交 PR 即表示你同意以 AGPL-3.0 授权你的贡献，并同意作者可将该贡献用于商业授权版本（双授权模式，见 README「商业授权与商标」）；如果你对授权方式有顾虑，请先开 Issue 讨论。
 
 ---
 
