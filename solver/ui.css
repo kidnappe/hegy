@@ -279,12 +279,12 @@ svg.ico-lg{width:18px;height:18px;}
 .ans-pre-head{display:flex;align-items:center;gap:7px;min-width:0;align-self:stretch;overflow:hidden;}
 .ans-pre-toggle{
   flex:0 1 auto;min-width:0;max-width:100%;
-  align-self:center;display:inline-flex;align-items:center;gap:3px;
-  margin:0;padding:0 2px;border:none;background:none;cursor:pointer;
+  align-self:center;display:inline-flex;align-items:center;gap:4px;
+  margin:0;padding:0 10px;height:28px;border:1px solid var(--line);border-radius:999px;background:var(--panel);cursor:pointer;
   font:inherit;font-size:12px;line-height:1.6;color:var(--accent);
-  transition:color .12s;text-align:left;
+  transition:color .12s,border-color .12s,background-color .12s;text-align:left;
 }
-.ans-pre-toggle:hover{color:var(--accent-h);}
+.ans-pre-toggle:hover{color:var(--accent-h);border-color:var(--accent);}
 .ans-pre-toggle .ans-pre-plus{flex:none;font-size:13px;font-weight:600;line-height:1;}
 #ansPreTxt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ans-pre.on .ans-pre-toggle,.ans-pre.filled .ans-pre-toggle{color:var(--accent);}
@@ -925,6 +925,122 @@ body.resizing-v{cursor:row-resize;user-select:none;}
 .ana-blk[data-k="2"] .ana-tag{background:#f08c00;}
 .ana-blk[data-k="3"] .ana-tag{background:var(--warn);}
 
+/* ============ 解析批注（analysisBlocks） ============
+   模型输出结构化块，前端排版；颜色/框/箭头全部走这里的白名单 class。
+   导出页 .ana-anno 复用同一套规则（见 solver.js exportCss）。 */
+.ana-anno{position:relative;}
+.ana-head{display:flex;align-items:center;gap:7px;margin:1px 0 10px;}
+.ana-chip{
+  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
+  min-width:20px;height:20px;padding:0 6px;border-radius:999px;
+  background:#2f6fed;color:#fff;font-size:11px;font-weight:700;line-height:1;
+}
+.ana-title{flex:1;min-width:0;font-size:14.5px;font-weight:700;color:var(--txt);line-height:1.35;}
+.badge-key{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;
+  padding:2px 7px 2px 5px;border-radius:999px;background:#ef8b64;color:#fff;
+  font-size:10.5px;font-weight:700;letter-spacing:.04em;line-height:1.5;
+  box-shadow:0 2px 6px rgba(239,139,100,.25);
+}
+.badge-key .ana-ico svg{width:11px;height:11px;stroke-width:4;}
+.ana-ico{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;}
+.ana-ico svg{width:14px;height:14px;}
+.ana-p{margin:0 0 9px;font-size:13.5px;line-height:1.9;color:var(--txt-body);}
+.ana-p:last-child{margin-bottom:0;}
+/* 完整推导正文：比批注块略大，作为主阅读层 */
+.ana-prose{margin:0 0 12px;font-size:14px;line-height:1.95;color:var(--txt);}
+.ana-anno-label{
+  display:flex;align-items:center;gap:8px;margin:2px 0 4px;
+  color:#8b93a7;font-size:11px;font-weight:700;letter-spacing:.08em;
+}
+.ana-anno-label::after{content:"";flex:1;height:1px;background:rgba(139,147,167,.22);}
+#analysis .ana-anno .katex-holder{display:inline-block;max-width:100%;vertical-align:baseline;}
+.anno-blue{color:#2f6fed;}
+.anno-red{color:#d64545;}
+.anno-strike-red{color:#d64545;text-decoration:line-through;text-decoration-thickness:1.4px;text-decoration-color:#d64545;}
+.anno-bold{font-weight:700;color:var(--txt);}
+.ana-mistake{
+  margin:10px 0 12px;padding:9px 11px;border-radius:8px;
+  border:1px solid rgba(214,69,69,.22);border-left:3px solid #d64545;
+  background:rgba(214,69,69,.045);
+}
+.ana-wrong,.ana-right{display:flex;align-items:flex-start;gap:6px;font-size:13px;line-height:1.8;}
+.ana-wrong+.ana-right{margin-top:5px;padding-top:5px;border-top:1px dashed rgba(214,69,69,.22);}
+.ana-wrong .ana-ico{color:#d64545;margin-top:4px;}
+.ana-right .ana-ico{color:#b03a3a;margin-top:4px;}
+.ana-wrong-t{color:#d64545;text-decoration:line-through;text-decoration-thickness:1.4px;text-decoration-color:#d64545;}
+.ana-right span:last-child{color:#a83232;}
+.ana-derivation{
+  position:relative;margin:11px 0 15px;padding:12px 13px 13px;
+  --anno-rail:96px;
+  border:1.5px solid rgba(47,111,237,.5);border-radius:10px;
+  background:rgba(47,111,237,.035);
+}
+.d-title{
+  display:flex;align-items:center;justify-content:center;gap:5px;
+  margin:0 0 8px;color:#2f6fed;font-size:12.5px;font-weight:700;line-height:1.4;
+}
+.d-title .ana-ico svg{width:13px;height:13px;}
+.d-title span{min-width:0;}
+.d-lines{position:relative;}
+/* 标签行 + 公式行：左侧公式区，右侧固定标注轨 */
+/* 公式列与标注轨之间留出固定「连接通道」：箭头竖线只走通道，不压蓝字。 */
+.d-row{display:flex;align-items:center;min-width:0;column-gap:20px;}
+.d-cell{flex:1 1 auto;min-width:0;}
+.d-rail{flex:0 0 var(--anno-rail);min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;}
+.clause{display:inline-block;max-width:100%;vertical-align:baseline;}
+.d-label-row{min-height:18px;}
+.d-line-row{min-height:25px;}
+.d-line{min-height:25px;padding:1px 0;text-align:center;color:var(--txt);font-size:13px;line-height:1.75;}
+/* 公式行自身滚动，不让超长公式溢出到右侧蓝字标注轨；不显示滚动条。 */
+.d-line .math-wrap{display:inline-block;max-width:100%;text-align:center;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-ms-overflow-style:none;vertical-align:middle;}
+.d-line .math-wrap::-webkit-scrollbar{display:none;}
+.d-line .katex{font-size:1.03em;}
+.d-line .katex-display{display:inline-block;margin:0;text-align:center;}
+.d-line .katex-holder{display:inline-block;max-width:100%;vertical-align:baseline;}
+/* 面板级 SVG：所有推导框的括号/箭头都画在这里，跨框也不会被后一个框的背景盖住 */
+.ana-anno-svg{position:absolute;inset:0;width:100%;height:100%;z-index:4;overflow:visible;pointer-events:none;}
+.d-callout{
+  position:absolute;z-index:3;max-width:86px;padding:0;
+  color:#2f6fed;font-size:11px;line-height:1.3;font-weight:600;text-align:right;
+  white-space:nowrap;pointer-events:none;
+}
+.d-cap{display:none;margin-top:3px;color:#2f6fed;font-size:11px;font-weight:600;text-align:center;line-height:1.4;}
+.d-cap::before{content:"↳ ";}
+/* 左侧分组大括号：颜色跟正文，深浅色都吃 --txt */
+.d-group{color:var(--txt);}
+/* 大括号标签：独立成行，插在它标注的那组行上方，右对齐贴近括号（参考图口径） */
+.d-label{
+  margin:0;padding:0;max-width:100%;overflow-wrap:anywhere;
+  color:#2f6fed;font-size:11.5px;font-weight:600;line-height:1.45;text-align:left;
+}
+.ana-derivation.anno-narrow{--anno-rail:64px;}
+.ana-derivation.anno-narrow .d-label{font-size:10.5px;}
+.ana-derivation.anno-tiny{--anno-rail:48px;}
+.ana-derivation.anno-tiny .d-label-arrow{display:none;}
+.ana-derivation.anno-tiny .d-cap{display:block;}
+.ana-anno.anno-tiny .ana-anno-svg{display:none;}
+/* 正文弱化：有推导块时正文默认折叠成一行「完整解答」 */
+.ana-prose-fold{margin:2px 0 10px;}
+.ana-prose-fold>summary{
+  cursor:pointer;list-style:none;user-select:none;
+  padding:4px 0;color:var(--txt-muted,#8a93a5);font-size:12px;font-weight:600;line-height:1.5;
+}
+.ana-prose-fold>summary::-webkit-details-marker{display:none;}
+.ana-prose-fold>summary::before{content:"▸ ";}
+.ana-prose-fold[open]>summary{color:var(--txt);}
+.ana-prose-fold[open]>summary::before{content:"▾ ";}
+.ana-prose-fold .ana-prose{margin:6px 0 0;}
+.ana-keynote{
+  position:relative;margin:8px 0 2px;padding:10px 12px 11px 38px;
+  border:1px solid #f0d28a;border-radius:9px;background:#fff8e6;
+}
+.ana-keynote .ana-ico{position:absolute;left:12px;top:10px;color:#a96512;transform:rotate(-12deg);}
+.ana-keynote .ana-ico svg{width:15px;height:15px;}
+.ana-keynote .k-title{display:block;margin-bottom:1px;color:#a96512;font-size:11.5px;font-weight:800;letter-spacing:.02em;}
+.ana-keynote .k-text{display:block;color:#584a30;font-size:13px;line-height:1.8;font-weight:600;}
+
+
 /* ============ 微调记录（版本抽屉） ============ */
 #verCard{
   border:1px solid var(--line-2);border-radius:var(--radius);background:var(--panel-2);
@@ -1011,8 +1127,8 @@ body.resizing-v{cursor:row-resize;user-select:none;}
 #qFig img.qfig-thumb{width:56px;height:56px;object-fit:cover;display:inline-block;}
 #qFig .qfig-acts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:6px;}
 #qFig .qfig-open{
-  font-size:11px;color:var(--accent);background:none;border:none;cursor:pointer;
-  padding:0;font-family:inherit;margin-right:12px;
+  font-size:11px;color:var(--accent);background:var(--panel);border:1px solid var(--line);cursor:pointer;
+  padding:3px 8px;border-radius:7px;font-family:inherit;margin-right:12px;
 }
 #qFig .qfig-open:hover{text-decoration:underline;}
 #qFig .qfig-open:disabled{color:var(--txt-3);cursor:default;text-decoration:none;}
@@ -1206,8 +1322,8 @@ html[data-theme="dark"] .log-item{border-color:var(--line);}
 #taskPanel .tp-head-t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 #taskPanel .tp-head-acts{flex:none;display:flex;align-items:center;gap:6px;}
 #taskPanel .tp-clear{
-  border:none;background:none;color:var(--txt-3);cursor:pointer;
-  padding:3px 8px;border-radius:6px;font-size:11.5px;line-height:1.3;white-space:nowrap;
+  border:1px solid var(--line);background:var(--panel);color:var(--txt-2);cursor:pointer;
+  padding:3px 8px;border-radius:7px;font-size:11.5px;line-height:1.3;white-space:nowrap;
 }
 #taskPanel .tp-clear:hover{background:var(--hover);color:var(--txt);}
 #taskPanel .tp-clear.accent{color:var(--accent);}
@@ -1673,6 +1789,18 @@ html[data-theme="dark"] .ver-badge.d3{background:#12301f;color:#5fd39b;}
 html[data-theme="dark"] #qWarn{background:#2a1517;border-color:#5c2b2f;}
 html[data-theme="dark"] #subLocate button{background:#2a2113;border-color:#5c4520;}
 html[data-theme="dark"] .ana-blk[data-k="1"]{background:rgba(18,184,134,.12);}
+html[data-theme="dark"] .ana-mistake{background:rgba(214,69,69,.09);border-color:rgba(214,69,69,.3);}
+html[data-theme="dark"] .ana-derivation{background:rgba(47,111,237,.08);border-color:rgba(94,145,245,.45);}
+html[data-theme="dark"] .ana-keynote{background:#2a2314;border-color:#5c4a22;}
+html[data-theme="dark"] .ana-keynote .k-text{color:#e6d6b4;}
+html[data-theme="dark"] .ana-wrong-t,
+html[data-theme="dark"] .ana-wrong .ana-ico{color:#ff8a8a;}
+html[data-theme="dark"] .ana-right span:last-child,
+html[data-theme="dark"] .ana-right .ana-ico{color:#ff9d9d;}
+html[data-theme="dark"] .d-callout,
+html[data-theme="dark"] .d-cap,
+html[data-theme="dark"] .d-label,
+html[data-theme="dark"] .d-title{color:#7fb0ff;}
 /* 上面这些彩色浅底的 :hover / 附属块，暗色下要各自压暗，否则鼠标一上去就闪白 */
 html[data-theme="dark"] .chip.on:hover{background:#173a29;}
 html[data-theme="dark"] #subLocate button:hover{background:#3a2c15;}

@@ -224,10 +224,165 @@
     s = s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     return s;
   }
+  // ---------------- 解析批注（analysisBlocks）----------------
+  // 模型只输出结构化批注，前端负责排版；这里做白名单、截断和引用校验。
+  // 任何非法输入都静默丢弃（返回 null），调用方回退到纯文本 analysis。
+  var ANNO_TYPES = { paragraph: 1, mistake: 1, derivation: 1, keyNote: 1 };
+  var ANNO_STYLES = { plain: 1, blue: 1, red: 1, "strike-red": 1, bold: 1 };
+  var ANNO_MAX_BLOCKS = 8, ANNO_MAX_RUNS = 40, ANNO_MAX_LINES = 12, ANNO_MAX_CALLOUTS = 4;
+  function annoText(v, max) {
+    var s = cleanQuestionText(typeof v === "string" ? v : String(v == null ? "" : v));
+    if (max && s.length > max) s = s.slice(0, max).trim();
+    return s;
+  }
+  function annoRuns(list) {
+    if (!Array.isArray(list)) return null;
+    var out = [];
+    for (var i = 0; i < list.length && out.length < ANNO_MAX_RUNS; i++) {
+      var it = list[i];
+      if (!it || typeof it !== "object") continue;
+      var rawText = String(it.text == null ? "" : it.text);
+      var t = annoText(rawText, 600);
+      if (!t) continue;
+      if (/^\s/.test(rawText) && !/^\s/.test(t)) t = " " + t;
+      if (/\s$/.test(rawText) && !/\s$/.test(t)) t += " ";
+      var st = String(it.style || "plain");
+      out.push({ text: t, style: ANNO_STYLES[st] ? st : "plain" });
+    }
+    return out.length ? out : null;
+  }
+  function annoBlocks(list) {
+    if (!Array.isArray(list)) return null;
+    var out = [], seen = {}, total = 0;
+    for (var i = 0; i < list.length && out.length < ANNO_MAX_BLOCKS; i++) {
+      var b = list[i];
+      if (!b || typeof b !== "object") continue;
+      var t = String(b.type || "");
+      if (!ANNO_TYPES[t]) continue;
+      if (t === "paragraph") {
+        var runs = annoRuns(b.runs);
+        if (!runs && typeof b.text === "string") runs = annoRuns([{ text: b.text, style: "plain" }]);
+        if (runs) out.push({ type: "paragraph", runs: runs });
+      } else if (t === "mistake") {
+        var wrong = annoText(b.wrong, 400), correct = annoText(b.correct, 800);
+        if (wrong || correct) out.push({ type: "mistake", wrong: wrong, correct: correct });
+      } else if (t === "derivation") {
+        var raw = Array.isArray(b.lines) ? b.lines : [], lines = [];
+        for (var j = 0; j < raw.length && lines.length < ANNO_MAX_LINES; j++) {
+          var ln = raw[j];
+          if (!ln || typeof ln !== "object") continue;
+          var tex = annoText(ln.tex != null ? ln.tex : ln.text, 300);
+          if (!tex) continue;
+          var id = String(ln.id == null ? "" : ln.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16);
+          if (!id || seen[id]) {
+            // 沿用旧口径（已收集行数 + 1），只是把计数提到跨块，保证小问内唯一。
+            var n = total + 1;
+            while (seen["l" + n]) n++;
+            id = "l" + n;
+          }
+          seen[id] = 1;
+          total++;
+          lines.push({ id: id, tex: tex });
+        }
+        if (!lines.length) continue;
+        // callouts 留到第二遍解析：from/to 可以指向另一个推导框里的行。
+        out.push({ type: "derivation", title: annoText(b.title, 40), lines: lines, callouts: [], _src: Array.isArray(b.callouts) ? b.callouts : [] });
+      } else {
+        var text = annoText(b.text, 500);
+        if (!text) continue;
+        out.push({ type: "keyNote", title: annoText(b.title, 20) || "关键方法", text: text });
+      }
+    }
+    if (!out.length) return null;
+    // 第二遍：callout 在本数组内解析，行 id 全局唯一，所以 from/to 可以跨推导框。
+    var gOrder = [], gPos = {};
+    out.forEach(function (blk) {
+      if (blk.type !== "derivation") return;
+      blk.lines.forEach(function (l) { gPos[l.id] = gOrder.length; gOrder.push(l.id); });
+    });
+    function gIdx(id) {
+      var p = gPos[String(id == null ? "" : id)];
+      return p == null ? -1 : p;
+    }
+    out.forEach(function (blk) {
+      if (blk.type !== "derivation") return;
+      var src = blk._src || [], callouts = [];
+      delete blk._src;
+      for (var k = 0; k < src.length && callouts.length < ANNO_MAX_CALLOUTS; k++) {
+        var c = src[k];
+        if (!c || typeof c !== "object") continue;
+        var kind = String(c.type || "");
+        var label = annoText(c.label, 16);
+        var toRaw = c.to != null ? c.to : (c.refId != null ? c.refId : c.target);
+        var fromRaw = c.from != null ? c.from : c.refId;
+        if (kind === "flow") {
+          // 越框曲线箭头：只锚一行（这一步的结论交给下一步），不带标签。
+          var fIdx = gIdx(fromRaw != null ? fromRaw : toRaw);
+          if (fIdx < 0) continue;
+          callouts.push({ type: "flow", from: gOrder[fIdx] });
+          continue;
+        }
+        if (kind === "group") {
+          // 左侧黑色分组大括号：跨 from~to 几行，纯分组，不带标签。
+          var gA = gIdx(fromRaw), gB = gIdx(toRaw);
+          if (gA < 0 || gB < 0 || gA === gB) continue;
+          if (gA > gB) { var gT = gA; gA = gB; gB = gT; }
+          callouts.push({ type: "group", from: gOrder[gA], to: gOrder[gB] });
+          continue;
+        }
+        if (!label) continue;
+        if (kind === "brace") {
+          var fi = gIdx(fromRaw), ti = gIdx(toRaw);
+          if (fi < 0 || ti < 0 || fi === ti) continue;
+          if (fi > ti) { var tmp = fi; fi = ti; ti = tmp; }
+          callouts.push({ type: "brace", from: gOrder[fi], to: gOrder[ti], label: label });
+        } else if (kind === "arrow" || !kind) {
+          var to = gIdx(toRaw);
+          if (to < 0) continue;
+          var fi2 = gIdx(fromRaw);
+          callouts.push({
+            type: "arrow",
+            from: fi2 >= 0 && fi2 !== to ? gOrder[fi2] : undefined,
+            to: gOrder[to], label: label
+          });
+        }
+      }
+      blk.callouts = callouts;
+    });
+    return out;
+  }
+  // 没有 analysis 纯文本时，从 blocks 反推一份，保证旧记录 / 搜索 / 复制 / 导出都有兜底。
+  function analysisFromBlocks(blocks) {
+    var out = [];
+    (blocks || []).forEach(function (b) {
+      if (!b) return;
+      if (b.type === "paragraph") {
+        out.push((b.runs || []).map(function (r) { return r.text; }).join(""));
+      } else if (b.type === "mistake") {
+        var s = "";
+        if (b.wrong) s += "错解：" + b.wrong;
+        if (b.correct) s += (s ? "\n" : "") + "正解：" + b.correct;
+        out.push(s);
+      } else if (b.type === "derivation") {
+        var d = [];
+        if (b.title) d.push(b.title);
+        (b.lines || []).forEach(function (l) {
+          var t = String(l.tex || "");
+          d.push(/[\$]|\\\(|\\\[/.test(t) ? t : "$" + t + "$");
+        });
+        out.push(d.join("\n"));
+      } else if (b.type === "keyNote") {
+        out.push((b.title || "关键方法") + "：" + b.text);
+      }
+    });
+    return out.join("\n\n").trim();
+  }
   function validateResult(obj) {
     var issues = [];
     var has2d = typeof obj.renderCode === "string" && obj.renderCode.trim().length > 20;
-    var has3d = obj.render3d && typeof obj.render3d === "object" && Array.isArray(obj.render3d.points) && obj.render3d.points.length > 0;
+    var r3v = obj.render3d && typeof obj.render3d === "object" ? obj.render3d : null;
+    // solids 是标准体模板（坐标由程序算），此时模型不必给 points。
+    var has3d = !!(r3v && ((Array.isArray(r3v.points) && r3v.points.length > 0) || (Array.isArray(r3v.solids) && r3v.solids.length > 0)));
     if (!has2d && !has3d) issues.push("没有生成图形脚本（renderCode 或 render3d）");
     if (typeof obj.answer !== "string" || !obj.answer.trim()) issues.push("缺少答案");
     return { ok: issues.length === 0, issues: issues };
@@ -245,7 +400,8 @@
     return n ? "分步讲解只有 " + n + " 步（建议 2~5 步）" : "缺少分步讲解（steps）";
   }
   function figKind(obj) {
-    var has3d = obj && obj.render3d && typeof obj.render3d === "object" && Array.isArray(obj.render3d.points) && obj.render3d.points.length > 0;
+    var r3f = obj && obj.render3d && typeof obj.render3d === "object" ? obj.render3d : null;
+    var has3d = !!(r3f && ((Array.isArray(r3f.points) && r3f.points.length > 0) || (Array.isArray(r3f.solids) && r3f.solids.length > 0)));
     if (has3d) return "3d";
     var has2d = obj && typeof obj.renderCode === "string" && obj.renderCode.trim().length > 20;
     return has2d ? "2d" : "none";
@@ -286,14 +442,37 @@
   function normalizeResult(obj) {
     var r3 = obj.render3d || obj.renderScene || obj.scene3d || null;
     if (typeof r3 === "string") { try { r3 = JSON.parse(r3); } catch (e) { r3 = null; } }
+    // 标准体模板先展开成 points/segments，再做几何约束校验（两者都是纯函数，不改原始 obj）。
+    r3 = expandSolids(r3);
+    var geoViolations = checkGeometry(r3);
+    var blocks = annoBlocks(obj.analysisBlocks);
+    var analysis = obj.analysis || "";
+    if (!String(analysis).trim() && blocks) analysis = analysisFromBlocks(blocks);
+    var subs = null;
+    if (Array.isArray(obj.subQuestions)) {
+      subs = obj.subQuestions.map(function (s) {
+        if (!s || typeof s !== "object") return s;
+        var sb = annoBlocks(s.analysisBlocks);
+        var sa = s.analysis == null ? "" : s.analysis;
+        if (!String(sa).trim() && sb) sa = analysisFromBlocks(sb);
+        return Object.assign({}, s, {
+          analysis: sa, analysisBlocks: sb,
+          analysisTitle: typeof s.analysisTitle === "string" ? annoText(s.analysisTitle, 30) : ""
+        });
+      });
+    }
     return {
       answer: obj.answer || "",
-      analysis: obj.analysis || "",
+      analysis: analysis,
+      analysisTitle: typeof obj.analysisTitle === "string" ? annoText(obj.analysisTitle, 30) : "",
+      analysisBlocks: blocks,
       questionText: typeof obj.questionText === "string" ? obj.questionText : "",
       figureBox: normalizeFigureBox(obj.figureBox),
       renderCode: typeof obj.renderCode === "string" ? obj.renderCode : "",
       render3d: r3,
-      subQuestions: Array.isArray(obj.subQuestions) ? obj.subQuestions : null,
+      // 图形与题设不符的具体条目（前端提示 + 微调回灌用）；空数组表示没查出问题。
+      geometryViolations: geoViolations,
+      subQuestions: subs,
       steps: Array.isArray(obj.steps) ? obj.steps : null,
       controls: Array.isArray(obj.controls) ? obj.controls : null,
       focusTargets: Array.isArray(obj.focusTargets) ? obj.focusTargets : null,
@@ -303,6 +482,283 @@
       // 用户给的是答案截图时，模型识别到的原文（溯源用；服务端会再兜底回填）
       givenAnswerText: typeof obj.givenAnswerText === "string" ? obj.givenAnswerText.slice(0, 4000) : ""
     };
+  }
+  // ---------------- 标准体模板：模型只给参数，坐标由程序算 ----------------
+  // 口径：底面在 y=0（居中），棱柱顶面在 y=height，棱锥顶点在底面重心正上方（apexCoords 可覆盖）。
+  // 只补空缺：模型显式声明的同 id 点/线一律优先，不覆盖；面的处理遵循 R-3D-04，默认不建 plane。
+  var SOLID_TYPES = { triangularPrism: 1, quadPrism: 1, cube: 1, cuboid: 1, triangularPyramid: 1, quadPyramid: 1 };
+  var SUB_DIGITS = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉" };
+  function subLabel(id) {
+    return String(id).replace(/(\d+)$/, function (m) {
+      return m.split("").map(function (d) { return SUB_DIGITS[d] || d; }).join("");
+    });
+  }
+  function gnum(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
+  function solidBase(type, s) {
+    var base = Array.isArray(s.base) ? s.base.map(String) : null;
+    var edges = (s.edges && typeof s.edges === "object") ? s.edges : {};
+    var bt = String(s.baseType || "").toLowerCase();
+    function e(k, d) { return gnum(edges[k], d); }
+    var n = base ? base.length : 0;
+    var isQuad = (type === "cube" || type === "cuboid" || type === "quadPrism" || type === "quadPyramid");
+    if (isQuad ? n !== 4 : n !== 3) return null;
+    if (Array.isArray(s.baseCoords) && s.baseCoords.length === n) {
+      return s.baseCoords.map(function (p) { return [gnum(p[0], 0), gnum(p[1], 0)]; });
+    }
+    if (isQuad) {
+      var a = e(base[0] + base[1], 0), b = e(base[1] + base[2], 0);
+      if (type === "cube" || bt === "square") { a = gnum(s.edge, a || 1); b = a; }
+      if (!(a > 0)) a = 1;
+      if (!(b > 0)) b = a;
+      if (bt === "parallelogram") {
+        var ang = gnum(s.angle, 90) * Math.PI / 180;
+        return [[0, 0], [a, 0], [a + b * Math.cos(ang), b * Math.sin(ang)], [b * Math.cos(ang), b * Math.sin(ang)]];
+      }
+      return [[0, 0], [a, 0], [a, b], [0, b]];
+    }
+    var ab = e(base[0] + base[1], 0), ac = e(base[0] + base[2], 0), bc = e(base[1] + base[2], 0);
+    if (bt === "equilateral") { ab = ac = bc = gnum(s.edge, ab || 1); }
+    if (!(ab > 0)) ab = 1;
+    if (!(ac > 0)) ac = ab;
+    if (!(bc > 0)) bc = ab;
+    var cosA = (ab * ab + ac * ac - bc * bc) / (2 * ab * ac);
+    if (cosA > 1) cosA = 1;
+    if (cosA < -1) cosA = -1;
+    return [[0, 0], [ab, 0], [ac * cosA, ac * Math.sqrt(1 - cosA * cosA)]];
+  }
+  function expandSolids(r3) {
+    if (!r3 || typeof r3 !== "object" || !Array.isArray(r3.solids) || !r3.solids.length) return r3;
+    var pts = Array.isArray(r3.points) ? r3.points.slice() : [];
+    var segs = Array.isArray(r3.segments) ? r3.segments.slice() : [];
+    var planes = Array.isArray(r3.planes) ? r3.planes.slice() : [];
+    var have = {}, segIds = {};
+    pts.forEach(function (p) { if (p && p.id != null) have[String(p.id)] = 1; });
+    segs.forEach(function (s) { if (s && s.id != null) segIds[String(s.id)] = 1; });
+    function addPoint(id, coords, lab) {
+      if (have[id]) return;
+      have[id] = 1;
+      pts.push({ id: id, coords: coords, label: lab });
+    }
+    function addSeg(a, b) {
+      if (a === b) return;
+      var id = "seg_" + a + b;
+      if (segIds[id]) return;
+      segIds[id] = 1;
+      segs.push({ id: id, from: a, to: b, style: "solid" });
+    }
+    r3.solids.forEach(function (s) {
+      if (!s || typeof s !== "object") return;
+      var type = String(s.type || "");
+      if (!SOLID_TYPES[type]) return;
+      var base = Array.isArray(s.base) ? s.base.map(String)
+        : (type === "cube" || type === "cuboid" ? ["A", "B", "C", "D"] : null);
+      var poly = base ? solidBase(type, Object.assign({}, s, { base: base })) : null;
+      if (!poly || !base) return;
+      var h = gnum(s.height, 1);
+      var off = Array.isArray(s.offset) ? [gnum(s.offset[0], 0), gnum(s.offset[1], 0)] : [0, 0];
+      var cx = 0, cz = 0;
+      poly.forEach(function (p) { cx += p[0]; cz += p[1]; });
+      cx /= poly.length; cz /= poly.length;
+      var lab = function (id) {
+        if (s.labels && s.labels[id]) return String(s.labels[id]);
+        return subLabel(id);
+      };
+      var coords = {};
+      poly.forEach(function (p, i) {
+        var c = [p[0] - cx, 0, p[1] - cz];
+        coords[base[i]] = c;
+        addPoint(base[i], c, lab(base[i]));
+      });
+      var isPrism = (type === "triangularPrism" || type === "quadPrism" || type === "cube" || type === "cuboid");
+      if (isPrism) {
+        var top = Array.isArray(s.top) && s.top.length === base.length
+          ? s.top.map(String)
+          : base.map(function (b) { return b + "1"; });
+        top.forEach(function (t, i) {
+          var b = coords[base[i]];
+          var c = [b[0] + off[0], h, b[2] + off[1]];
+          coords[t] = c;
+          addPoint(t, c, lab(t));
+        });
+        for (var i = 0; i < base.length; i++) {
+          var j = (i + 1) % base.length;
+          addSeg(base[i], base[j]);
+          addSeg(top[i], top[j]);
+          addSeg(base[i], top[i]);
+        }
+      } else {
+        var apex = String(s.apex || "P");
+        var ac = Array.isArray(s.apexCoords) && s.apexCoords.length === 3
+          ? [gnum(s.apexCoords[0], 0), gnum(s.apexCoords[1], h), gnum(s.apexCoords[2], 0)]
+          : [0, h, 0];
+        coords[apex] = ac;
+        addPoint(apex, ac, lab(apex));
+        for (var k = 0; k < base.length; k++) {
+          addSeg(base[k], base[(k + 1) % base.length]);
+          addSeg(base[k], apex);
+        }
+      }
+      if (Array.isArray(s.faces)) {
+        s.faces.forEach(function (f) {
+          if (!Array.isArray(f) || f.length < 3) return;
+          var vs = f.map(String);
+          if (vs.some(function (v) { return !have[v]; })) return;
+          planes.push({ id: "pl_" + vs.join(""), vertices: vs, style: { color: "#7e57c2", opacity: 0.16 } });
+        });
+      }
+    });
+    var out = {};
+    for (var key in r3) out[key] = r3[key];
+    out.points = pts;
+    out.segments = segs;
+    out.planes = planes;
+    return out;
+  }
+  // 模板自带的内在约束：用来自检生成的坐标是否真的满足题设关系（正棱柱侧棱⊥底面、正方体棱相等、正棱锥侧棱相等）。
+  function solidConstraints(r3) {
+    var out = [];
+    if (!r3 || !Array.isArray(r3.solids)) return out;
+    r3.solids.forEach(function (s) {
+      if (!s || typeof s !== "object") return;
+      var type = String(s.type || "");
+      if (!SOLID_TYPES[type]) return;
+      var base = Array.isArray(s.base) ? s.base.map(String)
+        : (type === "cube" || type === "cuboid" ? ["A", "B", "C", "D"] : null);
+      if (!base) return;
+      var oblique = Array.isArray(s.offset) && (gnum(s.offset[0], 0) || gnum(s.offset[1], 0));
+      var isPrism = (type === "triangularPrism" || type === "quadPrism" || type === "cube" || type === "cuboid");
+      if (isPrism) {
+        var top = Array.isArray(s.top) && s.top.length === base.length
+          ? s.top.map(String)
+          : base.map(function (b) { return b + "1"; });
+        if (!oblique) {
+          for (var i = 0; i < base.length; i++) {
+            out.push({ type: "perp", a: [base[i], top[i]], b: [base[i], base[(i + 1) % base.length]] });
+          }
+        }
+        if (type === "cube" || String(s.baseType || "").toLowerCase() === "square") {
+          out.push({ type: "equal", a: [base[0], base[1]], b: [base[1], base[2]] });
+          out.push({ type: "equal", a: [base[0], base[1]], b: [base[0], top[0]] });
+        }
+      } else if (!Array.isArray(s.apexCoords)) {
+        var apex = String(s.apex || "P");
+        for (var k = 1; k < base.length; k++) {
+          out.push({ type: "equal", a: [base[0], apex], b: [base[k], apex] });
+        }
+      }
+    });
+    return out;
+  }
+  // ---------------- 几何约束校验器：题设关系是否真的成立 ----------------
+  // 口径：只在模型给了 constraints（或用了 solids）时校验；不阻断生成，结果作为 violations 交给前端提示与微调回灌。
+  // 容差：角度 2°，长度 2%×场景尺度（模型给的坐标是近似的，不能按机器精度判）。
+  function checkGeometry(r3) {
+    if (!r3 || typeof r3 !== "object") return [];
+    var pts = {};
+    (Array.isArray(r3.points) ? r3.points : []).forEach(function (p) {
+      if (!p || p.id == null || !Array.isArray(p.coords) || p.coords.length < 3) return;
+      pts[String(p.id)] = [gnum(p.coords[0], 0), gnum(p.coords[1], 0), gnum(p.coords[2], 0)];
+    });
+    var cons = (Array.isArray(r3.constraints) ? r3.constraints : []).concat(solidConstraints(r3));
+    if (!cons.length) return [];
+    var maxAbs = 0;
+    for (var id in pts) {
+      var c0 = pts[id];
+      for (var i0 = 0; i0 < 3; i0++) maxAbs = Math.max(maxAbs, Math.abs(c0[i0]));
+    }
+    var scale = maxAbs > 0 ? maxAbs : 1;
+    var tolLen = scale * 0.02;
+    var TOL_ANG = 2;
+    var out = [];
+    function vec(a, b) {
+      var A = pts[a], B = pts[b];
+      if (!A || !B) return null;
+      return [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+    }
+    function len(v) { return Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+    function dot(u, v) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; }
+    function ang(u, v) {
+      var d = len(u) * len(v);
+      if (!d) return 0;
+      var c = dot(u, v) / d;
+      if (c > 1) c = 1;
+      if (c < -1) c = -1;
+      return Math.acos(c) * 180 / Math.PI;
+    }
+    function pair(x) { return Array.isArray(x) && x.length >= 2 ? [String(x[0]), String(x[1])] : null; }
+    function nm(a) { return a.join(""); }
+    function pct(v) { return (v / scale * 100).toFixed(1) + "%"; }
+    function push(type, msg, ids) { if (out.length < 8) out.push({ type: type, msg: msg, ids: ids || [] }); }
+    for (var n = 0; n < cons.length; n++) {
+      var c = cons[n];
+      if (!c || typeof c !== "object") continue;
+      var t = String(c.type || "");
+      var a = pair(c.a), b = pair(c.b);
+      if (t === "perp" || t === "parallel" || t === "angle") {
+        if (!a || !b) continue;
+        var u = vec(a[0], a[1]), v = vec(b[0], b[1]);
+        if (!u || !v) continue;
+        var d = ang(u, v);
+        var ids = [a[0], a[1], b[0], b[1]];
+        if (t === "perp") {
+          if (Math.abs(90 - d) > TOL_ANG) push("perp", "「" + nm(a) + "」与「" + nm(b) + "」夹角 " + d.toFixed(1) + "°，题设要求垂直（90°）", ids);
+        } else if (t === "parallel") {
+          if (Math.min(d, 180 - d) > TOL_ANG) push("parallel", "「" + nm(a) + "」与「" + nm(b) + "」夹角 " + d.toFixed(1) + "°，题设要求平行", ids);
+        } else {
+          var want = gnum(c.value, NaN);
+          if (!isFinite(want)) continue;
+          if (Math.abs(d - want) > TOL_ANG) push("angle", "「" + nm(a) + "」与「" + nm(b) + "」夹角 " + d.toFixed(1) + "°，题设要求 " + want + "°", ids);
+        }
+      } else if (t === "midpoint") {
+        var m = String(c.point || ""), of = pair(c.of);
+        if (!pts[m] || !of) continue;
+        var A = pts[of[0]], B = pts[of[1]];
+        var dm = len([pts[m][0] - (A[0] + B[0]) / 2, pts[m][1] - (A[1] + B[1]) / 2, pts[m][2] - (A[2] + B[2]) / 2]);
+        if (dm > tolLen) push("midpoint", "「" + m + "」偏离「" + nm(of) + "」中点 " + pct(dm) + "（题设为中点）", [m, of[0], of[1]]);
+      } else if (t === "equal") {
+        if (!a || !b) continue;
+        var lu = len(vec(a[0], a[1])), lv = len(vec(b[0], b[1]));
+        if (!lu || !lv) continue;
+        if (Math.abs(lu - lv) > tolLen) push("equal", "「" + nm(a) + "」长 " + lu.toFixed(2) + "、「" + nm(b) + "」长 " + lv.toFixed(2) + "，题设要求相等", [a[0], a[1], b[0], b[1]]);
+      } else if (t === "length") {
+        if (!a) continue;
+        var want2 = gnum(c.value, NaN);
+        if (!isFinite(want2)) continue;
+        var l2 = len(vec(a[0], a[1]));
+        if (Math.abs(l2 - want2) > Math.max(tolLen, want2 * 0.02)) push("length", "「" + nm(a) + "」长 " + l2.toFixed(2) + "，题设为 " + want2, [a[0], a[1]]);
+      } else if (t === "collinear") {
+        var ps = Array.isArray(c.points) ? c.points.map(String) : null;
+        if (!ps || ps.length < 3 || !pts[ps[0]] || !pts[ps[ps.length - 1]]) continue;
+        var P0 = pts[ps[0]], P1 = pts[ps[ps.length - 1]];
+        var dir = [P1[0] - P0[0], P1[1] - P0[1], P1[2] - P0[2]], dl = len(dir);
+        if (!dl) continue;
+        for (var k = 1; k < ps.length - 1; k++) {
+          var P = pts[ps[k]];
+          if (!P) continue;
+          var w = [P[0] - P0[0], P[1] - P0[1], P[2] - P0[2]];
+          var cr = [w[1] * dir[2] - w[2] * dir[1], w[2] * dir[0] - w[0] * dir[2], w[0] * dir[1] - w[1] * dir[0]];
+          var dist = len(cr) / dl;
+          if (dist > tolLen) {
+            push("collinear", "「" + ps[k] + "」不在「" + nm([ps[0], ps[ps.length - 1]]) + "」所在直线上（偏 " + pct(dist) + "）", ps);
+            break;
+          }
+        }
+      } else if (t === "coplanar") {
+        var pc = Array.isArray(c.points) ? c.points.map(String) : null;
+        if (!pc || pc.length < 4) continue;
+        var q0 = pts[pc[0]], q1 = pts[pc[1]], q2 = pts[pc[2]], q3 = pts[pc[3]];
+        if (!q0 || !q1 || !q2 || !q3) continue;
+        var e1 = [q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]];
+        var e2 = [q2[0] - q0[0], q2[1] - q0[1], q2[2] - q0[2]];
+        var e3 = [q3[0] - q0[0], q3[1] - q0[1], q3[2] - q0[2]];
+        var nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        var nl = len(nn);
+        if (!nl) continue;
+        var dp = Math.abs(dot(nn, e3)) / nl;
+        if (dp > tolLen) push("coplanar", "「" + pc.join("、") + "」不共面（偏 " + pct(dp) + "）", pc);
+      }
+    }
+    return out;
   }
   function estimateUsage(content, payload) {
     var pt = 0;
@@ -447,6 +903,15 @@
     }
     return VIEW_ANGLE_NOTE;
   }
+  // 推理强度：V4.1 系列默认 high，会把 max_tokens 烧在 reasoning 上
+  // （实测 65,536 tokens / 160,810 字仍没有正文，finish_reason=length → MODEL_NOT_JSON）。
+  // 由调用方决定：手机端在 localapi.resolveCfg 里默认 low；桌面不传就保持服务端默认。
+  var REASONING_EFFORTS = { low: 1, high: 1, max: 1 };
+  function withEffort(cfg, payload) {
+    var e = String((cfg && cfg.effort) || "").toLowerCase();
+    if (REASONING_EFFORTS[e]) payload.reasoning_effort = e;
+    return payload;
+  }
   function buildSolvePayload(cfg, req, retryNote, channel) {
     var images = Array.isArray(req.images) ? req.images.filter(function (u) { return typeof u === "string" && /^data:image\//.test(u); }) : [];
     // 未解题阶段就给的答案（文字 / 截图）：与题图分开传，提示词里明确区分。
@@ -462,6 +927,7 @@
     // DeepSeek 思考模式默认 64K，这里跟官方默认对齐；不够时由宿主再升到 128K。
     payload.max_tokens = 65536;
     if (cfg.jsonMode !== false) payload.response_format = { type: "json_object" };
+    withEffort(cfg, payload);
     return { payload: payload, prompt: sp };
   }
   function refineTargetNote(req) {
@@ -581,6 +1047,12 @@
       "\n\n【当前解析】\n" + (prev.analysis || "(无)") + subNote +
       "\n\n【当前 renderCode】\n" + (prev.renderCode ? "```\n" + prev.renderCode + "\n```" : "(无)") +
       "\n\n【当前 render3d】\n" + (prev.render3d ? JSON.stringify(prev.render3d) : "(无)") +
+      (function () {
+        var v = prev && Array.isArray(prev.geometryViolations) ? prev.geometryViolations : [];
+        if (!v.length) return "";
+        return "\n\n【图形与题设不符（程序校验）】\n" + v.map(function (x) { return "- " + x.msg; }).join("\n") +
+          "\n请在重新输出 render3d 时修正这些关系：能用 solids 就让程序算坐标，否则直接改 coords。";
+      })() +
       givenAnswerNote(req) +
       answerImageNote(req, ansImgs.length) +
       "\n\n【修改要求】" + req.instruction + scopeNote + refineTargetNote(req) + refineDimNote(req) +
@@ -594,6 +1066,7 @@
     // 同 buildSolvePayload：微调也要完整推理，64K 起步，宿主在截断时再升。
     payload.max_tokens = 65536;
     if (cfg.jsonMode !== false) payload.response_format = { type: "json_object" };
+    withEffort(cfg, payload);
     return { payload: payload, prompt: sp };
   }
 
@@ -666,6 +1139,7 @@
     });
     var payload = { model: cfg.model, temperature: cfg.temperature != null ? cfg.temperature : 0.2, messages: messages };
     payload.max_tokens = 16384;   // 同上：推理预算不足会把回答挤成空
+    withEffort(cfg, payload);
     return payload;
   }
 
@@ -717,6 +1191,8 @@
     ERR_HINT: ERR_HINT, HTTP_HINT: HTTP_HINT, VIEW_ANGLE_NOTE: VIEW_ANGLE_NOTE,
     // 工具
     sha1: sha1Hex, utf8Len: utf8Len, stripPromptMarks: stripPromptMarks,
+    // 图形：标准体模板展开 + 几何约束校验
+    expandSolids: expandSolids, solidConstraints: solidConstraints, checkGeometry: checkGeometry,
     // 提示词 / payload
     assembleSystemPrompt: assembleSystemPrompt, promptChannel: promptChannel,
     buildSolvePayload: buildSolvePayload, buildRefinePayload: buildRefinePayload, buildChatPayload: buildChatPayload,
@@ -728,6 +1204,7 @@
     // 解析 / 校验
     parseModelJson: parseModelJson, validateResult: validateResult, stepsWarn: stepsWarn, figKind: figKind,
     autoRouteCheck: autoRouteCheck, normalizeFigureBox: normalizeFigureBox, normalizeResult: normalizeResult,
+    normalizeAnalysisBlocks: annoBlocks, analysisFromBlocks: analysisFromBlocks,
     cleanQuestionText: cleanQuestionText,
     estimateUsage: estimateUsage,
     // 输入

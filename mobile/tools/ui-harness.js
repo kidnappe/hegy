@@ -122,8 +122,9 @@ class Page {
 }
 
 /* ---------------- 注入 ---------------- */
-const CSS = fs.readFileSync(path.join(ROOT, "mobile/src/overlay/mobile.css"), "utf8");
-const UI = fs.readFileSync(path.join(ROOT, "mobile/src/overlay/mobile-ui.js"), "utf8");
+// 2026-11-28：浮层五件套已并入 solver/，从这里读同一份源
+const CSS = fs.readFileSync(path.join(ROOT, "solver/mobile.css"), "utf8");
+const UI = fs.readFileSync(path.join(ROOT, "solver/mobile-ui.js"), "utf8");
 
 async function injectOverlay(page) {
   await page.evalIn(

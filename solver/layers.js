@@ -105,8 +105,9 @@
       if (ob) { ob.click(); return true; }
     }
 
-    // sheet 没收到最底 → 先收到答案条
-    if (window.HJSheetDebug) {
+    // 浮层模式：sheet 没收到最底 → 先收到答案条。
+    // 分屏模式没有可收起的浮层，直接往下走（回首页 / 退后台）。
+    if (window.HJSheetDebug && HJSheetDebug.mode !== "split") {
       try {
         var off = HJSheetDebug.offset(), det = HJSheetDebug.detents();
         if (off < det[2] - 2) { HJSheetDebug.set(2); return true; }

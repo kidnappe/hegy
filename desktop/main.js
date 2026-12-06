@@ -46,6 +46,22 @@ function waitServer(tries, cb) {
   req.on("timeout", () => { req.destroy(); });
 }
 
+// 右键菜单：输入框/文本域/contenteditable 里给剪切、复制、粘贴；只选中文字时给复制。
+// 应用菜单已被移除（Menu.setApplicationMenu(null)），不补这一层的话桌面端右键没有任何反应。
+function installEditContextMenu(win) {
+  win.webContents.on("context-menu", (_event, params) => {
+    const flags = params.editFlags || {};
+    const hasSelection = !!(params.selectionText && params.selectionText.length);
+    if (!params.isEditable && !hasSelection) return;
+    const menu = Menu.buildFromTemplate([
+      { label: "剪切", role: "cut", enabled: params.isEditable && flags.canCut === true },
+      { label: "复制", role: "copy", enabled: flags.canCopy === true },
+      { label: "粘贴", role: "paste", enabled: params.isEditable && flags.canPaste === true }
+    ]);
+    menu.popup({ window: win });
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 940, minHeight: 620,
@@ -59,6 +75,7 @@ function createWindow() {
     }
   });
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
+  installEditContextMenu(win);
 }
 
 // 页面带 ?appv=：「关于页」读它显示桌面端当前版本（来源 desktop/package.json）

@@ -599,6 +599,12 @@
       var wmax = Math.max(4, Math.ceil(w * 2 * 4) / 4);
       styleSlider(box, "线宽", 0.5, wmax, 0.25, w, function (v) { return String(v); },
         function (v) { api.setLineWidth(o.key, v); window.HJ._style3D(); });
+      // 人工兜底：模型漏画/画错虚线时，选中这条棱后可直接切换实线/虚线。
+      var dRow = document.createElement("div"); dRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:8px;";
+      var dCb = document.createElement("input"); dCb.type = "checkbox"; dCb.checked = !!it.stroke.dashed;
+      var dLb = document.createElement("span"); dLb.textContent = "虚线"; dLb.style.cssText = "font-size:12.5px;color:#444;";
+      dCb.onchange = function () { if (api.setDashed) api.setDashed(o.key, dCb.checked); window.HJ._style3D(); };
+      dRow.appendChild(dCb); dRow.appendChild(dLb); box.appendChild(dRow);
     }
   }
 

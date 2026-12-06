@@ -292,13 +292,14 @@ async function testVersion(file) {
   ok('对象清单按新画板重建', s.count !== v1Count && s.count > 0, { v1Count, v2Count: s.count });
   ok('v1 的手动隐藏没有残留', s.rows.every((r) => !r.off || r.tag), s.rows.filter((r) => r.off).slice(0, 3));
 
-  // 切回 v1：刚才隐藏的对象应恢复可见（手动显隐不跨版本）
+  // 切回 v1：手动显隐按版本保存，刚才隐藏的对象应保持隐藏
   await p.ev("(function(){var bs=[].slice.call(document.querySelectorAll('#expVerTabs button'));if(bs[0])bs[0].click();return 1})()");
   await sleep(2200);
   const back = await p.ev(vis2d([v1Target]));
-  ok('切回 v1 后手动隐藏已清空', back[v1Target] === true, back);
+  ok('切回 v1 后手动隐藏保留', back[v1Target] === false, back);
   s = await p.ev(SNAP);
   ok('切回 v1 清单恢复', s.count === v1Count, { count: s.count, v1Count });
+  ok('显隐状态写回 HJ_REC.exportView', await p.ev(`(function(){var r=window.HJ_REC;var v=r.versions&&r.versions[0]?r.versions[0].vid:0;var st=r.exportView&&r.exportView.versions&&r.exportView.versions[String(v)];return !!(st&&st.hidden2d&&st.hidden2d.indexOf(${JSON.stringify(v1Target)})>=0)})()`));
 
   ok('无 JS 异常', p.errs.length === 0, p.errs.slice(0, 3));
   p.close();

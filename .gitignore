@@ -24,6 +24,9 @@ mobile/android/capacitor-cordova-android-plugins/
 *.aab
 *.jks
 *.keystore
+# 签名配置（含密码）与手机数据备份：只在本地，绝不入库
+keystore.properties
+_backup/phone-*/
 
 # ============================================================
 # 内部交接 / 排障记录（不随公开仓库分发）

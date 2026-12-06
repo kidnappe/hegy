@@ -146,6 +146,37 @@ function eq(name, actual, expected) {
   ok("订阅收到终态快照", seen.some((s) => s.status === "done"));
   unsub();
 
+  // ---------- 1b. solve 带给定答案（未解题先给答案） ----------
+  console.log("\n== 1b. solve 带给定答案 ==");
+  let sent = null;
+  const G = makeApi(async (req) => { sent = req && req.data; return goodResponse(); });
+  await G.api.init();
+  const giv = "∠DFE = 12°（未解题先给答案）";
+  const s1b = await G.api.handle("POST", "/api/solve", {
+    question: "在三角形 ABC 中，AB=AC，∠B=40°，AD 平分∠BAC 交 BC 于 D，求∠DFE。",
+    givenAnswer: giv, grade: "初二", dim: "2d", stream: false, config: CFG
+  });
+  eq("带答案 solve 返回 200", s1b.status, 200);
+  const fin1b = await waitTerminal(G.api, s1b.json.taskId);
+  eq("带答案 solve 终态", fin1b.status, "done");
+  eq("回填 givenAnswer", fin1b.result && fin1b.result.givenAnswer, giv);
+  eq("标记 givenAtSolve", fin1b.result && fin1b.result.givenAtSolve, true);
+  eq("givenScope=all", fin1b.result && fin1b.result.givenScope, "all");
+  eq("不是微调结果（refined 不置位）", fin1b.result && fin1b.result.refined, undefined);
+  const usr = (sent && sent.messages && sent.messages[1] && sent.messages[1].content) || [];
+  const utext = Array.isArray(usr) ? String((usr[0] && usr[0].text) || "") : String(usr);
+  ok("请求带【用户给定答案（整题）】", /【用户给定答案（整题）】/.test(utext));
+  ok("请求带【给定答案使用规则】", /【给定答案使用规则】/.test(utext));
+  ok("首解口径（首次生成，不要求原样返回）", /首次生成/.test(utext) && !/除本次目标外的内容尽量保持原样/.test(utext));
+  ok("请求里没有微调上下文", !/【当前答案】/.test(utext) && !/【修改要求】/.test(utext));
+  const gBad1 = await G.api.handle("POST", "/api/solve", { question: "q", givenAnswer: "a".repeat(4001), config: CFG });
+  eq("超长给定答案 400", gBad1.status + "/" + (gBad1.json && gBad1.json.error), "400/BAD_INPUT");
+  const gBad2 = await G.api.handle("POST", "/api/solve", { question: "q", givenAnswer: "```<script>x</script>", config: CFG });
+  eq("注入给定答案 400", gBad2.status, 400);
+  const gPlain = await G.api.handle("POST", "/api/solve", { question: "求∠A", config: CFG });
+  const finPlain = await waitTerminal(G.api, gPlain.json.taskId);
+  ok("不带答案时不回填 givenAnswer", finPlain.result && finPlain.result.givenAnswer === undefined && !finPlain.result.givenAtSolve);
+
   // ---------- 2. 任务查询 / 取消 ----------
   console.log("\n== 2. 任务接口与取消 ==");
   const lt = await A.api.handle("GET", "/api/tasks");

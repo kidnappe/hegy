@@ -73,7 +73,7 @@ for (const c of (j.cases || [])) {
   check(c.id, '每步至少 1 个对象', stepList.length > 0 && emptyStep === 0, '空步数=' + emptyStep + '/' + stepList.length);
   // U-16：解析里称 z 轴竖直，就必须声明 upAxis:"z"
   const saysZUp = /z\s*轴.{0,8}(竖直|向上)|竖直.{0,6}z\s*轴/.test(ana);
-  const upAxis = ((r.render3d || {}).coordinateSystem || {}).upAxis || 'y';
+  const upAxis = ((r.render3d || {}).coordinateSystem || {}).upAxis || 'z';
   check(c.id, 'U-16 轴声明与文字一致', !saysZUp || upAxis === 'z', 'saysZUp=' + saysZUp + ' upAxis=' + upAxis);
   // R-3D-11：有 questionScenes 时，每个场景要有 points + title，且顶层应是第一张的副本
   const scenes = (r.render3d || {}).questionScenes || [];

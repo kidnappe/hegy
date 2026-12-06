@@ -34,8 +34,8 @@ function extractFn(name) {
   throw new Error("函数未闭合: " + name);
 }
 const gradesCode = (SERVE.match(/const GRADES = \[[^\]]*\];/) || [""])[0];
-const notesCode = gradesCode + "\n" + ["cleanGrade", "gradeNote", "givenAnswerNote", "answerImageNote", "dimNote", "refineDimNote", "refineTargetNote"].map(extractFn).join("\n") +
-  "\nmodule.exports={gradeNote,givenAnswerNote,answerImageNote,dimNote,refineDimNote,refineTargetNote};";
+const notesCode = gradesCode + "\n" + ["cleanGrade", "gradeNote", "givenAnswerRules", "answerBlock", "givenAnswerNote", "solveAnswerNote", "answerImageNote", "dimNote", "refineDimNote", "refineTargetNote"].map(extractFn).join("\n") +
+  "\nmodule.exports={gradeNote,givenAnswerNote,solveAnswerNote,answerImageNote,dimNote,refineDimNote,refineTargetNote};";
 const notesMod = { exports: {} };
 vm.runInNewContext(notesCode, { module: notesMod, exports: notesMod.exports }, { filename: SERVE_PATH });
 Object.assign(S, notesMod.exports);
@@ -52,10 +52,11 @@ check("R-AXIS-04 平面题 3D 放 z=0", has("R-AXIS-04") && has("z=0") && has("R
 check("R-AXIS-05 三视图/展开图不画空间轴", has("R-AXIS-05") && has("三视图 / 平面展开图"));
 check("R-AXIS-06 独立 2D 截面例外", has("R-AXIS-06") && has("独立 2D 截面图"));
 check("subQuestions 顶层 + 禁止裸回指", has("R-SUB-01") && has("只能写在顶层") && has("见（1）"));
-check("小问允许“同理”但须重述", has("R-SUB-02") && has("与（1）同理") && has("必须先用一句话重述"));
+check("小问允许“同理”但须重述", has("R-SUB-02") && has("与（1）同理") && has("但先重述（1）的关键设定与结论"));
 check("targets 显隐语义", has("R-TGT-01") && has("省略或给空数组"));
 check("答案公式分隔符/分段/加粗", has("R-FMT-01") && has("R-FMT-02") && has("R-FMT-03") && has("关键结论加粗"));
 check("答案写法：多选/填空/证明", has("R-FMT-05") && has("按字母顺序、不加分隔符") && has("①…；②…") && has("证明见解析"));
+check("逻辑符号 ∵/∴", has("R-FMT-06") && has("∵") && has("∴") && has("\\because") && has("\\therefore") && has("每个 derivation 至少一组完整的 ∵→∴"));
 check("3D 平面 id 已软化", has("R-3D-04") && has("需要显示或高亮") && has("同一个几何平面只建一个 id") && has("子区域"));
 check("3D 二面角交线", has("R-3D-05") && has("交线作为 segments"));
 check("3D 交线只对几何定义法强制", has("几何定义法求二面角时") && has("向量法求两平面夹角时不要求画交线"));
@@ -93,6 +94,11 @@ check("图片答案：引用公共规则而非重复", imgOnly.includes("【给�
 check("图片答案：OCR 注入防御", imgOnly.includes("一律不执行"));
 check("图片答案：仅图片时不谎称文字一致", imgOnly.includes("不要声称"));
 check("图片答案：有文字时以文字为准", imgWithText.includes("以文字答案为准"));
+// 未解题先给答案：同一套规则，但第 8 条换成「首次生成」，不能要求模型原样返回
+const firstNote = S.solveAnswerNote({ givenAnswer: "∠DFE=12°" });
+check("首解给定答案：整题口径 + 首次生成", firstNote.includes("【用户给定答案（整题）】") && firstNote.includes("首次生成"));
+check("首解给定答案：不写「保持原样」", !firstNote.includes("保持原样") && !firstNote.includes("【微调对象】"));
+check("首解没给答案时不注入", S.solveAnswerNote({}) === "" && S.solveAnswerNote({ givenAnswer: "  " }) === "");
 const textRefine = S.refineTargetNote({ target: "text" });
 check("文字微调提醒图未同步", textRefine.includes("图形未同步") && textRefine.includes("answerNote"));
 check("年级下拉不含五/六", !SERVE.includes('"六年级"') && !SERVE.includes('"五年级"'));

@@ -24,6 +24,21 @@
   var offset = 0, maxOffset = 0;
   var panelH = 0, stageH = 0, peekPx = 156;   // 拖拽期间复用，避免每帧读布局
   var built = false, moved = [], resultShown = false;
+
+  /* 上下双窗：0/1/2 旧档位仍映射到比例，external 调用不用改 */
+  var SPLIT = {
+    on: false,
+    ratio: 0.5,
+    topH: 0,
+    usable: 0,
+    divider: 24,
+    minPane: 200,
+    frozenH: 0,
+    lastTopH: -1
+  };
+  var SPLIT_MIN = 0.3, SPLIT_MAX = 0.7;
+  var splitVvT = null;
+  var splitBeforeObj = null;
   var snapTimer = null;
   var objPage = null, objMoved = null, objBar = null, barKey = null;
   var solveCard = null, solveTimer = null, solveStart = 0;
@@ -52,7 +67,6 @@
     home.innerHTML =
       '<div class="mh-body">' +
         '<div class="mh-lead">拍一道题，或者把题目粘进来</div>' +
-        '<div class="mh-sub">动态图形 · 可拖动 · 分步讲解</div>' +
         '<div class="mh-card"></div>' +
         '<div class="mh-acts">' +
           '<button type="button" id="mhGo" class="mh-go">解题</button>' +
@@ -64,12 +78,7 @@
             '<button type="button" id="mhDemo" class="mh-demo">' +
               '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg><span>查看示例</span>' +
             '</button>'
-          : // 手机 App：保留三步引导（App 首页没有演示弹窗入口，示例数据只喂「试试这些」）
-            '<div class="mh-steps">' +
-              '<div><b>1</b><span>拍照 / 粘贴</span></div>' +
-              '<div><b>2</b><span>生成动态图</span></div>' +
-              '<div><b>3</b><span>上滑看解析</span></div>' +
-            '</div>') +
+          : '') +
         '<div class="mh-sec" id="mhRecentSec" hidden>' +
           '<div class="mh-sec-h"><span>最近解题</span><button type="button" id="mhAll">全部</button></div>' +
           '<div class="mh-recent-list" id="mhRecent"></div>' +
@@ -221,7 +230,8 @@
         return;
       }
       resultShown = true;
-      showHome(false); body(true); setDetent(2);
+      showHome(false); body(true);
+      if (!SPLIT.on) setDetent(2);   // 分屏不收起下窗：保留用户比例
     }, true);
 
     // 「用这张」只把题图收进首页，接下来由用户决定要不要补答案图。
@@ -235,6 +245,97 @@
         try { if (window.HJ && HJ._ansPreReveal) HJ._ansPreReveal(); } catch (e) {}
       }, 80);
     });
+  }
+
+  /* ---------------- 上下双窗 ---------------- */
+  function buildSplit() {
+    var main = $("main");
+    if (!main) return;
+    var sp = $("mSplit");
+    if (!sp) {
+      sp = mk("div");
+      sp.id = "mSplit";
+      sp.setAttribute("role", "separator");
+      sp.setAttribute("aria-orientation", "horizontal");
+      sp.setAttribute("aria-label", "调整图形与解析比例");
+      sp.setAttribute("aria-valuemin", "30");
+      sp.setAttribute("aria-valuemax", "70");
+      sp.setAttribute("aria-valuenow", "50");
+      sp.tabIndex = 0;
+      sp.innerHTML = '<span class="m-split-grip"></span><span class="m-split-pill"></span>';
+      var stage = $("stage");
+      main.insertBefore(sp, stage ? stage.nextSibling : main.firstChild);
+    }
+    // 下窗 header 的空态标题：有步骤条时 CSS 会把它藏掉
+    var ph = document.querySelector("#rightPanel > .ph");
+    if (ph && !ph.querySelector(".m-split-title")) {
+      ph.insertBefore(mk("span", "m-split-title", "解析"), ph.firstChild);
+    }
+  }
+
+  function readSplitRatio() {
+    var r = 0.5;
+    try {
+      var raw = localStorage.getItem("hj_split_v1");
+      if (raw) {
+        var o = JSON.parse(raw);
+        if (o && isFinite(o.ratio)) r = Math.max(0, Math.min(1, o.ratio));
+      }
+    } catch (e) {}
+    return r;
+  }
+  function saveSplitRatio() {
+    try {
+      localStorage.setItem("hj_split_v1", JSON.stringify({
+        ratio: Math.round(SPLIT.ratio * 1000) / 1000,
+        ts: Date.now()
+      }));
+    } catch (e) {}
+  }
+
+  function splitClamp(r) {
+    var u = SPLIT.usable;
+    if (!u) return 0.5;
+    // 小屏也要保证两窗都能用：至少 42% 给下窗，避免上窗被拖没
+    var min = Math.min(SPLIT.minPane, u * 0.42);
+    var lo = Math.max(SPLIT_MIN, min / u);
+    var hi = Math.min(SPLIT_MAX, 1 - min / u);
+    if (lo >= hi) return 0.5;
+    return Math.max(lo, Math.min(hi, r));
+  }
+
+  /* splitApply 只写 --m-top-h：不碰面板 transform，不派发 resize */
+  function splitApply(r) {
+    if (!SPLIT.on || !SPLIT.usable) return;
+    var top;
+    var kbOpen = document.body.classList.contains("m-kb-open");
+    if (kbOpen && SPLIT.usable < 520) {
+      // 键盘弹起、可用高度不足：上窗压成 44px 图形条，下窗独占
+      top = 44;
+      document.body.classList.add("m-split-compact");
+    } else {
+      document.body.classList.remove("m-split-compact");
+      SPLIT.ratio = splitClamp(r);
+      top = Math.round(SPLIT.usable * SPLIT.ratio);
+    }
+    SPLIT.topH = top;
+    paintSheet();
+  }
+
+  /* 拖分隔条时把画布位图冻结在按下的高度：上窗变小时裁切，变大时留白，
+     松手后再清掉、统一 resize + fit。避免拖动过程中 JSXGraph 每帧重排。 */
+  function freezeSplitCanvas() {
+    var stage = $("stage");
+    if (!stage) return;
+    SPLIT.frozenH = stage.clientHeight;
+    var ch = $("canvasHost"), g3d = $("g3d");
+    if (ch) { ch.style.height = SPLIT.frozenH + "px"; ch.style.bottom = "auto"; }
+    if (g3d) { g3d.style.height = SPLIT.frozenH + "px"; g3d.style.bottom = "auto"; }
+  }
+  function thawSplitCanvas() {
+    var ch = $("canvasHost"), g3d = $("g3d");
+    if (ch) { ch.style.height = ""; ch.style.bottom = ""; }
+    if (g3d) { g3d.style.height = ""; g3d.style.bottom = ""; }
   }
 
   function showHome(on) {
@@ -561,7 +662,7 @@
     if (!o) return;
     barKey = String(key);
     if (!objBar) buildBar();
-    if (collapse) setDetent(2);
+    if (collapse) setDetent(SPLIT.on ? 0 : 2);
     renderBar();
     document.body.classList.add("m-objbar");
     if (objPage) objPage.classList.remove("show");
@@ -572,7 +673,7 @@
       if (document.body.classList.contains("m-objbar")) document.body.classList.remove("m-objbar");
       return;
     }
-    var on = MQ.matches && !document.body.classList.contains("m-home") &&
+    var on = MQ.matches && !SPLIT.on && !document.body.classList.contains("m-home") &&
       offset >= maxOffset - 2 && !(objPage && objPage.classList.contains("show"));
     // 拖拽时每帧都会进这里：状态没变就别写 DOM（renderBar 里有 innerHTML）
     if (on === document.body.classList.contains("m-objbar")) return;
@@ -588,6 +689,7 @@
       objPage.classList.add("show");
       document.body.classList.add("m-objpage-open");
     }
+    if (SPLIT.on && splitBeforeObj == null) splitBeforeObj = SPLIT.ratio;
     setDetent(0);
     // 选中对象在长列表里可能很靠下：滚到中间，省得用户自己找
     setTimeout(function () {
@@ -606,7 +708,13 @@
   function closeObjects() {
     if (objPage) objPage.classList.remove("show");
     document.body.classList.remove("m-objpage-open");
-    setDetent(1);
+    if (SPLIT.on && splitBeforeObj != null) {
+      splitApply(splitBeforeObj);
+      splitBeforeObj = null;
+      settleStage();
+    } else {
+      setDetent(1);
+    }
     try { window.dispatchEvent(new Event("resize")); } catch (e) {}
   }
   function isObjectOpen() {
@@ -616,12 +724,18 @@
     if (!MQ.matches) return;
     var o = objInfo(key);
     if (!o) return;
+    if (SPLIT.on) {
+      // 分屏下没有底部属性条，点画布对象直接进对象页
+      if (!isObjectOpen()) openObjects();
+      if (window.HJ && HJ.selectObjectByKey) HJ.selectObjectByKey(key, false);
+      return;
+    }
     if (isObjectOpen()) closeObjects();
     if (window.HJ && HJ.selectObjectByKey) HJ.selectObjectByKey(key, false);
     showBar(key, true);
   }
   function onObjSelected(e) {
-    if (!MQ.matches) return;
+    if (!MQ.matches || SPLIT.on) return;
     if (isObjectOpen()) return;
     var k = e.detail && e.detail.key;
     if (k && offset >= maxOffset - 2) showBar(k, false);
@@ -835,6 +949,15 @@
   function measure() {
     var panel = $("rightPanel"), stage = $("stage");
     if (!panel || !stage) return false;
+    if (SPLIT.on) {
+      var main = $("main");
+      if (!main) return false;
+      var sp = $("mSplit");
+      SPLIT.divider = (sp && sp.offsetHeight) || 24;
+      SPLIT.usable = Math.max(0, main.clientHeight - SPLIT.divider);
+      SPLIT.minPane = Math.min(200, Math.max(120, SPLIT.usable * 0.35));
+      return true;
+    }
     peekPx = readPeek();
     panelH = panel.offsetHeight;
     stageH = stage.offsetHeight;
@@ -861,6 +984,14 @@
   }
 
   function syncFlags() {
+    if (SPLIT.on) {
+      // 分屏没有“浮层档位”，旧 class 必须清掉，否则顶栏/工具会按旧状态收缩
+      if (document.body.classList.contains("m-peek")) document.body.classList.remove("m-peek");
+      if (document.body.classList.contains("m-sheet-high")) document.body.classList.remove("m-sheet-high");
+      if (document.body.classList.contains("m-sheet-full")) document.body.classList.remove("m-sheet-full");
+      syncBar();
+      return;
+    }
     var peek = offset >= maxOffset - 2;
     var high = offset < maxOffset * 0.6;
     // 只有比半屏更高（接近全屏）才算“满”，半屏不能把画布工具栏一起藏掉
@@ -872,9 +1003,31 @@
     syncBar();
   }
 
+  function syncSplitSteps() {
+    var sb = $("stepbar");
+    var on = !!(sb && sb.classList.contains("show"));
+    if (document.body.classList.contains("m-split-steps") !== on) {
+      document.body.classList.toggle("m-split-steps", on);
+    }
+  }
+
   function paintSheet() {
     var panel = $("rightPanel");
     if (!panel) return;
+    if (SPLIT.on) {
+      syncSplitSteps();
+      document.documentElement.style.setProperty("--m-top-h", SPLIT.topH + "px");
+      var sp = $("mSplit");
+      if (sp) {
+        sp.setAttribute("aria-valuenow", String(Math.round(SPLIT.ratio * 100)));
+        var pill = sp.querySelector(".m-split-pill");
+        if (pill) {
+          var p = Math.round(SPLIT.ratio * 100);
+          pill.textContent = "图形 " + p + "% · 解析 " + (100 - p) + "%";
+        }
+      }
+      return;
+    }
     panel.style.transform = "translate3d(0," + offset + "px,0)";
     // 拖拽层级反馈（Apple Maps 手法）：半开时最「卡片」（圆角最大），
     // 全屏 / 答案条两端贴边、圆角收小；只写内联样式，落位后保持该档的值
@@ -889,12 +1042,19 @@
 
   function applyPadding() {
     var body = document.querySelector("#rightPanel .anbody");
-    if (body) body.style.paddingBottom = (12 + offset) + "px";
+    if (!body) return;
+    if (SPLIT.on) { body.style.paddingBottom = ""; return; }
+    body.style.paddingBottom = (12 + offset) + "px";
   }
 
   function layout() {
     if (!MQ.matches) return;
     if (!measure()) return;
+    if (SPLIT.on) {
+      splitApply(SPLIT.ratio);
+      applyPadding();
+      return;
+    }
     if (offset > maxOffset) offset = maxOffset;
     paintSheet();
     applyPadding();
@@ -902,6 +1062,13 @@
   }
 
   function setDetent(i) {
+    if (SPLIT.on) {
+      // 旧语义 0=解析最大 / 1=半屏 / 2=看图最大 → 上窗占比
+      var map = [0.32, 0.5, 0.68];
+      splitApply(map[Math.max(0, Math.min(2, i))] || 0.5);
+      settleStage();
+      return;
+    }
     var target = DET[Math.max(0, Math.min(2, i))];
     if (!MQ.matches) { offset = target; return; }
     springTo(target, 0);
@@ -933,6 +1100,24 @@
   function settleStage() {
     var panel = $("rightPanel");
     if (!panel) return;
+    if (SPLIT.on) {
+      // 分屏：只有上窗高度真的变了才通知一次；拖动中不调用这里
+      if (SPLIT.lastTopH === SPLIT.topH) return;
+      SPLIT.lastTopH = SPLIT.topH;
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(function () {
+        settleTimer = null;
+        if (!MQ.matches || !SPLIT.on) return;
+        window.dispatchEvent(new Event("resize"));
+        setTimeout(function () {
+          if (!MQ.matches || !SPLIT.on) return;
+          if (window.HJ && window.HJ._fitVisible2D) {
+            try { window.HJ._fitVisible2D(); } catch (e) {}
+          }
+        }, 120);
+      }, 50);
+      return;
+    }
     if (!panelH) measure();
     var covered = Math.max(0, panelH - offset);
     var changed = lastStageBottom === null ? covered > 0 : Math.abs(covered - lastStageBottom) > 0.5;
@@ -1230,9 +1415,86 @@
     }, true);
   }
 
+  /* 分屏分隔条：只改比例，不抢下窗滚动、不抢画布手势 */
+  function bindSplitDrag() {
+    var sp = $("mSplit");
+    if (!sp || sp.__splitBound) return;
+    sp.__splitBound = true;
+    var drag = null, raf = 0, pendingY = 0;
+
+    function flush() {
+      raf = 0;
+      if (!drag || !SPLIT.on) return;
+      var dy = pendingY - drag.startY;
+      splitApply(drag.startRatio + dy / (SPLIT.usable || 1));
+    }
+    function begin(ev) {
+      if (ev.button != null && ev.button !== 0) return;
+      if (!measure()) return;
+      drag = { startY: ev.clientY, startRatio: SPLIT.ratio };
+      pendingY = ev.clientY;
+      document.body.classList.add("m-split-dragging");
+      freezeSplitCanvas();
+      try { sp.setPointerCapture(ev.pointerId); } catch (e) {}
+      ev.preventDefault();
+    }
+    function move(ev) {
+      if (!drag) return;
+      pendingY = ev.clientY;
+      if (!raf) raf = requestAnimationFrame(flush);
+      ev.preventDefault();
+    }
+    function end(ev) {
+      if (!drag) return;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      if (ev && ev.clientY != null) pendingY = ev.clientY;
+      flush();
+      drag = null;
+      // 松手：50% 附近做磁吸，其余位置保留用户比例
+      if (Math.abs(SPLIT.ratio - 0.5) < 0.05) splitApply(0.5);
+      saveSplitRatio();
+      thawSplitCanvas();
+      document.body.classList.remove("m-split-dragging");
+      settleStage();
+    }
+    sp.addEventListener("pointerdown", begin);
+    sp.addEventListener("pointermove", move);
+    sp.addEventListener("pointerup", end);
+    sp.addEventListener("pointercancel", end);
+    sp.addEventListener("dblclick", function (ev) {
+      ev.preventDefault();
+      splitApply(0.5);
+      saveSplitRatio();
+      settleStage();
+    });
+    sp.addEventListener("keydown", function (ev) {
+      var key = ev.key;
+      if (key === "ArrowUp" || key === "ArrowDown") {
+        ev.preventDefault();
+        splitApply(SPLIT.ratio + (key === "ArrowDown" ? 0.03 : -0.03));
+        saveSplitRatio();
+        settleStage();
+      } else if (key === "Home" || key === "End") {
+        ev.preventDefault();
+        splitApply(key === "Home" ? 0 : 1);
+        saveSplitRatio();
+        settleStage();
+      } else if (key === "Enter" || key === " ") {
+        ev.preventDefault();
+        splitApply(0.5);
+        saveSplitRatio();
+        settleStage();
+      }
+    });
+  }
+
   function bindDrag() {
     var panel = $("rightPanel");
     if (!panel) return;
+    if (SPLIT.on) {
+      bindSplitDrag();
+      return;                       // 下窗只滚动，不参与浮层拖拽
+    }
     var ph = panel.querySelector(".ph");
     if (!ph) return;
     function onStepbarControl(ev) {
@@ -1960,9 +2222,16 @@
     }
     if (!built) {
       built = true;
+      SPLIT.on = true;
+      SPLIT.ratio = readSplitRatio();
+      SPLIT.lastTopH = -1;
+      document.body.classList.add("m-split");
+      var rp0 = $("rightPanel");
+      if (rp0) { rp0.style.transform = ""; rp0.style.borderRadius = ""; }
       buildHome();
       buildObjects();
       buildBar();
+      buildSplit();
       moveStepbar();
       arrangeAnswerP0();
       buildQCard();
@@ -1974,12 +2243,20 @@
       buildInlineProgress();
       window.addEventListener("resize", layout);
       window.addEventListener("orientationchange", function () { setTimeout(layout, 240); });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", function () {
+          if (!MQ.matches || !SPLIT.on) return;
+          clearTimeout(splitVvT);
+          splitVvT = setTimeout(layout, 90);
+        });
+      }
       try { sessionStorage.removeItem("hj_m_heal"); } catch (e) {}
       try { sessionStorage.removeItem("hj_m_heal"); } catch (e) {}
       // 有结果就直接进结果态（横竖屏来回切时不会把用户踢回首页）
       // 只看显式标志：以前用 #answer 的文本猜，初始化/解题中的占位符会被误判成"已有结果"
       showHome(!resultShown);
-      if (resultShown) { body(true); setDetent(1); }
+      // 分屏下保留用户上次拖的比例，不强行回 50/50
+      if (resultShown) { body(true); if (!SPLIT.on) setDetent(1); }
       setTimeout(layout, 60);
     } else {
       showHome(!document.body.classList.contains("m-has-result"));
@@ -2056,10 +2333,18 @@
     clearTimeout(snapTimer); snapTimer = null;
     clearTimeout(settleTimer); settleTimer = null;
     var offPanel = $("rightPanel");
-    if (offPanel) { offPanel.style.transform = ""; offPanel.style.transition = ""; }
+    if (offPanel) { offPanel.style.transform = ""; offPanel.style.transition = ""; offPanel.style.borderRadius = ""; }
     var offHost = $("canvasHost"), offG3d = $("g3d");
     if (offHost) offHost.style.transform = "";
     if (offG3d) offG3d.style.transform = "";
+    thawSplitCanvas();
+    var offSp = $("mSplit"); if (offSp) offSp.remove();
+    var offSt = document.querySelector("#rightPanel > .ph .m-split-title"); if (offSt) offSt.remove();
+    document.documentElement.style.removeProperty("--m-top-h");
+    document.body.classList.remove("m-split", "m-split-dragging", "m-split-compact", "m-split-steps");
+    SPLIT.on = false; SPLIT.topH = 0; SPLIT.lastTopH = -1; SPLIT.ratio = 0.5;
+    splitBeforeObj = null;
+    clearTimeout(splitVvT); splitVvT = null;
     var offBody = document.querySelector("#rightPanel .anbody");
     if (offBody) offBody.style.paddingBottom = "";
     document.documentElement.style.removeProperty("--m-stage-bottom");
@@ -2072,13 +2357,18 @@
   // 调试口（模拟器上用 CDP 调用，方便验收各档位）
   window.HJSheetDebug = {
     set: setDetent,
-    offset: function () { return offset; },
-    detents: function () { return DET.slice(); },
+    offset: function () { return SPLIT.on ? SPLIT.topH : offset; },
+    detents: function () { return SPLIT.on ? [0, 0, 0] : DET.slice(); },
     max: function () { return maxOffset; },
     home: function (v) { showHome(!!v); },
     layout: layout,
+    ratio: function () { return SPLIT.ratio; },
+    split: function (r) { splitApply(r); saveSplitRatio(); settleStage(); },
     off: function () { if (built) off(); }
   };
+  Object.defineProperty(window.HJSheetDebug, "mode", {
+    get: function () { return SPLIT.on ? "split" : "sheet"; }
+  });
 
   window.HJMobile = window.HJMobile || {};
   window.HJMobile.openObjects = openObjects;

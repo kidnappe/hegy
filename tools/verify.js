@@ -164,6 +164,175 @@ console.log("\n== 7. 旧文件 / 迁移残留 ==");
   else ok("没有 " + p);
 });
 
+console.log("\n== 8. 解析批注契约 ==");
+if (!exists("solver/core.js")) {
+  wrn("没有 solver/core.js（公开集不含服务端），跳过批注归一化检查");
+} else {
+  const ck = (label, cond, detail) => (cond ? ok(label) : bad(label + (detail ? "（" + detail + "）" : "")));
+  try {
+    const create = require(path.join(ROOT, "solver/core.js"));
+    const core = create({});
+    const res = core.normalizeResult({
+      answer: "x",
+      analysis: "",
+      renderCode: "const board = GGBBoard.init(1);",
+      analysisTitle: "线线垂直",
+      analysisBlocks: [
+        { type: "paragraph", runs: [{ text: "a", style: "blue" }, { text: "b", style: "oops" }] },
+        { type: "mistake", wrong: "错解", correct: "正解" },
+        {
+          type: "derivation", title: "推导",
+          lines: [{ id: "l1", tex: "a" }, { id: "l2", tex: "b" }],
+          callouts: [
+            { type: "brace", from: "l2", to: "l1", label: "代入" },
+            { type: "arrow", to: "nope", label: "坏引用" },
+            { type: "flow", from: "l1", label: "标签应被丢掉" },
+            { type: "flow", from: "nope" }
+          ]
+        },
+        { type: "keyNote", text: "口诀" },
+        { type: "evil", text: "不该出现" }
+      ]
+    });
+    const b = res.analysisBlocks || [];
+    ck("白名单：4 个合法块保留、未知块丢弃", b.length === 4, "实际 " + b.length);
+    ck("非法行内样式降级为 plain", b[0] && b[0].runs[1] && b[0].runs[1].style === "plain");
+    ck("大括号引用自动按行序归一", b[2] && b[2].callouts.length === 2 &&
+      b[2].callouts[0].from === "l1" && b[2].callouts[0].to === "l2");
+    ck("引用不存在 id 的批注被丢弃", b[2] && b[2].callouts.length === 2);
+    ck("flow 只保留 from 且不要求 label", b[2] && b[2].callouts[1] &&
+      b[2].callouts[1].type === "flow" && b[2].callouts[1].from === "l1" &&
+      b[2].callouts[1].label === undefined);
+    ck("keyNote 缺省标题补「关键方法」", b[3] && b[3].title === "关键方法");
+    ck("analysis 为空时从 blocks 反推纯文本", /错解：错解/.test(res.analysis) &&
+      /正解：正解/.test(res.analysis) && /关键方法：口诀/.test(res.analysis), JSON.stringify(res.analysis).slice(0, 80));
+
+    const alias = core.normalizeResult({
+      answer: "x", analysis: "", renderCode: "const board = GGBBoard.init(1);",
+      analysisBlocks: [{
+        type: "derivation",
+        lines: [{ id: "a", tex: "x" }, { id: "b", tex: "y" }],
+        callouts: [{ refId: "b", label: "别名一" }, { target: "a", label: "别名二" }]
+      }]
+    });
+    const ac = (alias.analysisBlocks || [])[0] || {};
+    ck("callout 别名 refId/target 自动转箭头", ac.callouts && ac.callouts.length === 2 &&
+      ac.callouts[0].type === "arrow" && ac.callouts[0].to === "b" && ac.callouts[1].to === "a");
+
+    const grp = core.normalizeResult({
+      answer: "x", analysis: "", renderCode: "const board = GGBBoard.init(1);",
+      analysisBlocks: [{
+        type: "derivation",
+        lines: [{ id: "a", tex: "x" }, { id: "b", tex: "y" }, { id: "c", tex: "z" }],
+        callouts: [
+          { type: "group", from: "c", to: "a", label: "标签应被丢掉" },
+          { type: "group", from: "b", to: "b" },
+          { type: "group", from: "a", to: "nope" }
+        ]
+      }]
+    });
+    const gc = (grp.analysisBlocks || [])[0] || {};
+    ck("group 归一为 from/to 且不要求 label", gc.callouts && gc.callouts.length === 1 &&
+      gc.callouts[0].type === "group" && gc.callouts[0].from === "a" && gc.callouts[0].to === "c" &&
+      gc.callouts[0].label === undefined);
+    ck("group 同一行或坏引用被丢弃", gc.callouts && gc.callouts.length === 1);
+
+    const xb = core.normalizeResult({
+      answer: "x", analysis: "", renderCode: "const board = GGBBoard.init(1);",
+      analysisBlocks: [
+        { type: "derivation", lines: [{ id: "a", tex: "x" }, { id: "b", tex: "y" }], callouts: [] },
+        { type: "derivation", lines: [{ id: "b", tex: "dup" }, { id: "c", tex: "z" }], callouts: [
+          { type: "brace", from: "a", to: "c", label: "跨框" },
+          { type: "flow", from: "b" },
+          { type: "arrow", to: "nope", label: "坏引用" }
+        ] }
+      ]
+    });
+    const xb2 = xb.analysisBlocks || [];
+    ck("行 id 在小问内全局唯一（重名自动改名）", xb2.length === 2 &&
+      xb2[1].lines[0].id !== "b" && xb2[1].lines[1].id === "c");
+    ck("callout 可跨推导框引用", xb2[1].callouts.length === 2 &&
+      xb2[1].callouts[0].type === "brace" && xb2[1].callouts[0].from === "a" && xb2[1].callouts[0].to === "c" &&
+      xb2[1].callouts[1].type === "flow" && xb2[1].callouts[1].from === "b");
+
+    // 标准体模板：坐标由程序算，模型不必给 points
+    const sd = core.expandSolids({ solids: [{ type: "triangularPrism", base: ["A", "B", "C"], edges: { AB: 2, AC: 2, BC: 2 }, height: 1 }] });
+    ck("solids 展开出 6 个顶点与棱", sd.points.length === 6 && sd.segments.length === 9);
+    ck("正三棱柱自检零违规（侧棱⊥底面）", core.checkGeometry(sd).length === 0);
+    const sdc = core.expandSolids({
+      points: [{ id: "A", coords: [9, 9, 9], label: "A" }],
+      solids: [{ type: "cube", edge: 2, height: 2 }]
+    });
+    ck("solids 不覆盖模型显式声明的点", sdc.points.length === 8 &&
+      sdc.points.filter(function (p) { return p.id === "A"; })[0].coords[0] === 9);
+    ck("validateResult 接受只给 solids 的 3D", core.validateResult({ answer: "x", render3d: { solids: [{ type: "cube", edge: 1 }] } }).ok === true);
+    const nz = core.normalizeResult({ answer: "x", render3d: { solids: [{ type: "cube", edge: 2, height: 2 }] } });
+    ck("normalizeResult 展开 solids 并带 geometryViolations",
+      Array.isArray(nz.geometryViolations) && nz.render3d.points.length === 8);
+
+    // 几何约束校验器
+    const geoBad = core.checkGeometry({
+      points: [
+        { id: "A", coords: [0, 0, 0] }, { id: "B", coords: [2, 0, 0] },
+        { id: "C", coords: [0, 2, 0] }, { id: "M", coords: [0.4, 0, 0] }
+      ],
+      constraints: [
+        { type: "perp", a: ["A", "B"], b: ["A", "C"] },
+        { type: "midpoint", point: "M", of: ["A", "B"] }
+      ]
+    });
+    ck("校验器报出中点偏离", geoBad.length === 1 && geoBad[0].type === "midpoint");
+    const geoOk = core.checkGeometry({
+      points: [
+        { id: "A", coords: [0, 0, 0] }, { id: "B", coords: [2, 0, 0] },
+        { id: "C", coords: [0, 2, 0] }, { id: "M", coords: [1, 0, 0] }
+      ],
+      constraints: [
+        { type: "perp", a: ["A", "B"], b: ["A", "C"] },
+        { type: "midpoint", point: "M", of: ["A", "B"] },
+        { type: "parallel", a: ["A", "B"], b: ["A", "B"] }
+      ]
+    });
+    ck("关系成立时不报违规", geoOk.length === 0);
+
+    const res2 = core.normalizeResult({
+      answer: "x",
+      analysis: "",
+      renderCode: "const board = GGBBoard.init(1);",
+      analysisBlocks: [{
+        type: "derivation",
+        lines: Array.from({ length: 13 }, (_, i) => ({ id: "a", tex: "x" + i })),
+        callouts: [{ type: "arrow", to: "l12", label: "保留" }, { type: "arrow", to: "l13", label: "被截断" }]
+      }, { type: "paragraph", runs: [{ text: "dup" }] }]
+    });
+    const d = (res2.analysisBlocks || [])[0] || {};
+    ck("推导框行数截断到 12", d.lines && d.lines.length === 12, "实际 " + (d.lines || []).length);
+    ck("截断后越界引用被丢弃", d.callouts && d.callouts.length === 1 && d.callouts[0].to === "l12");
+    ck("重复 id 自动改名", d.lines && d.lines[1] && d.lines[1].id === "l2", "实际 " + (d.lines && d.lines[1] && d.lines[1].id));
+
+    const res3 = core.normalizeResult({
+      answer: "", analysis: "纯文本解析", renderCode: "const board = GGBBoard.init(1);",
+      analysisBlocks: [{ type: "evil" }, "junk", null]
+    });
+    ck("全非法 blocks 回退 null 且保留 analysis", !res3.analysisBlocks && res3.analysis === "纯文本解析");
+  } catch (e) {
+    bad("core.js 批注归一化调用失败：" + e.message);
+  }
+  has("solver/solver.js", "analysisPanelHTML", "solver.js 提供 analysisPanelHTML()");
+  has("solver/solver.js", "HJAnno", "solver.js 暴露 HJAnno 调试口");
+  has("solver/ui.css", ".ana-anno", "ui.css 含 .ana-anno 批注样式");
+  has("solver/ui.css", ".ana-derivation", "ui.css 含推导框样式");
+  has("solver/ui.css", ".d-label", "ui.css 含大括号标签行样式");
+  has("solver/solver.js", "d-label", "solver.js 把大括号标签渲染成行组上方的独立行");
+  has("solver/solver.js", "ana-anno-svg", "solver.js 用面板级 SVG 画标注（支持跨推导框）");
+  has("solver/ui.css", ".ana-prose-fold", "ui.css 含正文折叠样式");
+  has("solver/core.js", "expandSolids", "core.js 含标准体模板展开");
+  has("solver/core.js", "checkGeometry", "core.js 含几何约束校验器");
+  has("solver/prompt.txt", "R-ANNO-01", "prompt.txt 含 R-ANNO 规则");
+  has("solver/prompt-rules.md", "| R-ANNO-01", "prompt-rules.md 已登记 R-ANNO-01");
+  has("solver/prompt-rules.md", "| R-ANNO-04", "prompt-rules.md 已登记 R-ANNO-04");
+}
+
 console.log("\n----------------------------------------");
 if (fail) {
   console.log("结果：有 " + fail + " 项失败，先修再开发。");

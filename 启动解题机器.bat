@@ -8,7 +8,7 @@ if "%PORT%"=="" set "PORT=8099"
 set "URL=http://127.0.0.1:%PORT%/solver/index.html"
 set "EDGE=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if not exist "%EDGE%" set "EDGE=C:\Program Files\Microsoft\Edge\Application\msedge.exe"
-set "PROFILE=%LOCALAPPDATA%\Hegy\browser"
+set "PROFILE=%LOCALAPPDATA%\Temp\opencode\rea-edge"
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -44,7 +44,7 @@ exit /b 0
 
 :openbrowser
 if exist "%EDGE%" (
-  start "" "%EDGE%" --user-data-dir="%PROFILE%" --no-first-run "%URL%"
+  start "" "%EDGE%" --remote-debugging-port=9333 --user-data-dir="%PROFILE%" --no-first-run "%URL%"
 ) else (
   echo  [提示] 未找到 Edge，改用默认浏览器打开（历史与配置可能和专用窗口不同）。
   start "" "%URL%"

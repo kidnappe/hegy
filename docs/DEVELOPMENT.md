@@ -65,7 +65,7 @@ solver/
 desktop/          Electron 外壳 + electron-builder 配置。
 
 tools/            Windows + Edge 的测试 / 截图脚本。
-docs/             开发文档、发布清单、截图。
+docs/             开发文档、说明书说明、截图。
 ```
 
 ---
@@ -76,11 +76,11 @@ docs/             开发文档、发布清单、截图。
 solver.js
   └─ POST /api/solve { question, images, grade, dim, config, stream }
        └─ serve.js
-            ├─ buildSolvePayload()        拼提示词 / 图片 / few-shot
+            ├─ buildSolvePayload()        拼提示词 / 图片 / few-shot（core.js）
             ├─ 调 OpenAI 兼容接口
-            ├─ parseModelJson()           解析
-            ├─ validateResult()           校验 renderCode / render3d
-            ├─ normalizeResult()          白名单归一化
+            ├─ parseModelJson()           解析（core.js）
+            ├─ validateResult()           校验 renderCode / render3d（core.js）
+            ├─ normalizeResult()          白名单归一化（core.js）
             └─ 落盘记录（meta + body）
   └─ SSE /api/task/:id/events
        └─ 前端 settle() → 渲染 / 历史 / 错误
@@ -95,7 +95,7 @@ solver.js
 
 ### 错误口径
 
-错误分类、用户可见文案、日志脱敏都在 `serve.js`。日志只记录 `baseUrl` 的 origin，不记录 API Key。
+错误分类、用户可见文案在 `core.js`；`serve.js` 负责日志脱敏与宿主侧错误。日志只记录 `baseUrl` 的 origin，不记录 API Key。
 
 ---
 
@@ -179,12 +179,10 @@ npm test
 
 - 假设 Edge 安装在 `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`；
 - 使用 `9400+` 端口；
-- 部分脚本使用系统临时目录（`os.tmpdir()`）下的固定子目录；
+- 部分脚本使用本机临时目录（如 `%TEMP%\opencode\...`）；
 - 跑之前需要先启动 `serve.js` 和 `mock.js`。
 
 详见 [`tools/README.md`](../tools/README.md)。跑涉及真实配置的脚本时，用 `tools/run_with_cfg_guard.js` 包一层，避免覆盖 `~/.hegy/settings.json`。
-
-网格渲染演示页：[`docs/grid-demo.html`](grid-demo.html)。启动本地服务后访问 `http://127.0.0.1:8099/docs/grid-demo.html`。
 
 ### CI
 
@@ -199,6 +197,8 @@ cd desktop
 npm install
 npm start              # 开发态
 npm run dist           # 便携版（x64）
+npm run dist:installer # 安装版（x64，NSIS）
+npm run dist:all       # 安装版 + 便携版
 npm run dist:arm64     # 便携版（ARM64）
 ```
 
@@ -207,9 +207,6 @@ npm run dist:arm64     # 便携版（ARM64）
 - `desktop/main.js` 启动内置 `solver/serve.js`，端口 `17321`。
 - 便携版把 Electron 用户数据放到 exe 同目录 `HegyData/`。
 - `desktop/package.json` 的 `build.files` 会把 `solver/` 打进包，并排除 `example_*`、`mock.js`、`config.json`、测试脚本等。
-- 根 `LICENSE` 通过 `build.extraResources` 复制到 `resources/app/LICENSE`，保证桌面版导出页能内嵌 AGPL 全文。
-- 桌面版使用 Electron 26.6.10；安装 `desktop/` 依赖需要 Node.js 18+（应用本体同样支持）。
-- 打包脚本 `desktop/tools/patch-portable-nsis.js` 针对 electron-builder 24.13.3 的 `portable.nsi` 模板做幂等修补；升级 electron-builder 后先确认这两个上游问题是否已修复。
 
 ---
 
@@ -263,7 +260,7 @@ node tools/run_with_cfg_guard.js tools/versions_test.js
 - 字符串、注释、提示词全部 UTF-8。
 - 不随意改 `solver/index.html` 的 ID；它们是 `solver.js` 的查询契约。
 - 不随意改 `GGBBoard` / `GGBMath` 的全局名；存量记录和导出文件依赖它们。
-- 新增模型返回字段时，先改 `serve.js` 的归一化白名单，再改前端。
+- 新增模型返回字段时，先改 `core.js` 的归一化白名单，再改前端。
 
 ---
 
@@ -278,9 +275,3 @@ node tools/run_with_cfg_guard.js tools/versions_test.js
 - `solver/config.json`、`.env`、用户记录、导出 HTML、截图产物。
 
 维护者发布前请按 [`RELEASING.md`](RELEASING.md) 的清单检查。
-
----
-
-## 12. 许可证
-
-项目采用 **AGPL-3.0-only**，完整条款见根目录 [`LICENSE`](../LICENSE)。提交贡献即表示同意以该许可发布；引入第三方代码、字体或素材时，请同步更新 [`solver/vendor/LICENSES.md`](../solver/vendor/LICENSES.md)。

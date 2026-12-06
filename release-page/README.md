@@ -8,7 +8,7 @@
 
 - `index.html` — 发布页本体（单文件：内联 CSS/JS/SVG sprite/data-URI 图标，离线可开）
 - `preview.png` — 整页预览截图
-- `manual.html` — 使用说明书（1.1.0 自包含单文件 6.2MB；08 屏「使用说明书 · 在线阅读」指向它）
+- `manual.html` — 使用说明书（1.3.0 自包含单文件；正文截图基于 1.1.0，08 屏「使用说明书 · 在线阅读」指向它）
 
 ## 已就位（2026-10-25，第三轮修订）
 
@@ -44,7 +44,7 @@
 1. **蓝奏云**：已填。`index.html` 里 `MIRROR_URL = "https://zhouxuan.lanzoue.com/b0j1u8vej"`、
    `MIRROR_CODE = "4v61"`；按钮 href 与下方 `.dl-code` 那行的文案都跟这两个常量同源。
    换分享链接时改这两行 + 三处静态文案（`#dlMirror` 的 href、`#dlCodeUrl` 的 href/文字、`#dlCodePw`）。
-2. **版本**：页面已同步到 `v1.2.1`（s0 hero-line、s8 下载区 `.cap`、s8 pill 三处）；再发版时同样改这三处。
+2. **版本**：页面已同步到 `v1.3.0`（s0 hero-line、s8 下载区 `.cap`、s8 pill 三处）；再发版时同样改这三处。
 
 ## 上线步骤（需要仓库推送后执行）
 

@@ -88,7 +88,7 @@
       <!-- 题目框外壳：缩略图放在输入框内部（有图时排在文字行上方），边框和焦点态都交给外壳 -->
       <div class="input-shell" id="qShell">
         <div class="input-shell-field">
-          <textarea id="q" maxlength="1000" rows="2" placeholder="粘贴/输入题目，例如：如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，D 为 AB 中点，求 CD 的长。"></textarea>
+          <textarea id="q" maxlength="1000" rows="2" placeholder="输入题目"></textarea>
         </div>
         <!-- 收起后只留一行题目摘要，缩略图贴在摘要右边（点图看大图） -->
         <button type="button" id="qFolded" class="input-folded" title="展开题目" hidden>
@@ -110,7 +110,7 @@
         </div>
         <div class="ans-pre-body" id="ansPreBody" hidden>
           <div class="input-shell" id="ansPreShell">
-            <textarea id="ansPreIn" rows="2" maxlength="4000" placeholder="把正确答案写在这里，例如：∠DFE=10°；多小问可写 (1)… (2)…；也可以粘贴或上传答案截图"></textarea>
+            <textarea id="ansPreIn" rows="2" maxlength="4000" placeholder="填写答案（可选）"></textarea>
             <div id="ansPreThumbs" class="input-thumbs"></div>
           </div>
           <div class="ans-pre-acts">
@@ -120,7 +120,7 @@
             <button type="button" id="ansPreClear" class="ans-pre-btn">清除</button>
             <span id="ansPreCap" class="ans-pre-cap"></span>
           </div>
-          <div class="ans-pre-hint" id="ansPreHint">按你给的答案画图、写解析；若与题设冲突，以验算结果为准，并在答案旁提示你。</div>
+          <div class="ans-pre-hint" id="ansPreHint"></div>
         </div>
       </div>
       <div id="imgTools" class="idle">

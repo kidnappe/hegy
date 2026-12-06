@@ -1282,7 +1282,17 @@
     background: var(--panel);
   }
   .m-wiz-t{ flex: 1 1 auto; font-size: 17px; font-weight: 600; }
-  .m-wiz-skip{ border: none; background: none; color: var(--txt-3); font: inherit; font-size: 14px; }
+  .m-wiz-skip{
+    height: 36px;
+    padding: 0 12px;
+    /* 「稍后」也是按钮，不能只留文字 */
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--panel);
+    color: var(--txt-2);
+    font: inherit;
+    font-size: 13px;
+  }
   .m-wiz-dots{ display: flex; gap: 6px; padding: 14px 16px 0; }
   .m-wiz-dots i{ width: 22px; height: 4px; border-radius: 2px; background: var(--line); }
   .m-wiz-dots i.on{ background: var(--accent); }
@@ -1532,9 +1542,14 @@
     font-size: 13px; font-weight: 500; color: var(--txt-2);
   }
   #mHome .mh-sec-h button{
-    border: none; background: none;
-    padding: 4px 0 4px 12px;
-    color: var(--txt-3); font: inherit; font-size: 12px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--txt-2);
+    font: inherit;
+    font-size: 12px;
     cursor: pointer;
   }
 
@@ -2306,6 +2321,27 @@
     height: 40px;
     padding: 0 10px;
     font-size: 12.5px;
+    font-weight: 600;
+    color: var(--txt);
+    /* 不允许纯文字按钮：上一步/下一步也必须有可见的按钮外形 */
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--panel);
+  }
+  #rightPanel #stepbar .nav button:disabled{
+    color: var(--txt-3);
+    border-color: var(--line);
+    background: var(--panel-2);
+  }
+  /* 钉住：图标按钮同样给方框，和文字按钮保持同一套外形 */
+  #rightPanel #stepbar .nav .m-pin-btn{
+    width: 36px;
+    min-width: 36px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--panel);
     color: var(--txt-2);
   }
   #rightPanel #stepbar .idx{
@@ -2331,9 +2367,9 @@
     flex: none;
     width: 40px; height: 40px;
     padding: 0;
-    border: none;
+    border: 1px solid var(--line);
     border-radius: 9px;
-    background: transparent;
+    background: var(--panel);
     color: var(--txt-2);
     font: inherit;
     font-size: 20px;
@@ -2433,15 +2469,18 @@
   .m-answer-more{
     display: none;
     width: 100%;
-    height: 30px;
-    margin: 4px 0 0;
-    padding: 0 2px;
-    border: none;
-    background: none;
+    height: 38px;
+    margin: 8px 0 0;
+    padding: 0 12px;
+    /* 展开答案也是按钮：给边框和底色，不做纯文字链接 */
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
     color: var(--accent);
     font: inherit;
-    font-size: 12px;
-    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
   }
 
   /* 步骤条在浮层顶部（.ph）里，替换原「解答」标题；说明仍留在解析卡 */
@@ -4108,3 +4147,213 @@
   #histModal.m-hist .hist-row{ animation: none !important; }
   .m-set-row .chev{ transition: none; }
 }
+
+
+/* =========================================================
+   移动端上下双窗（2026-12-04）
+   ---------------------------------------------------------
+   覆盖 B′ 浮层：上窗 #stage 固定在上半区，下窗 #rightPanel 固定在下半区，
+   中间 #mSplit 只负责改比例。两层不再互相覆盖。
+   `--m-top-h` 由 mobile-sheet.js 写成 px；默认 50% 防止首帧闪跳。
+   ========================================================= */
+@media (max-width:760px) {
+
+  body.m-split{
+    --m-split-h: 14px;
+  }
+  /* 兜底值；真实值由 mobile-sheet.js 写到 :root 的内联样式上。
+     不能再写在 body 上，否则会盖掉 :root 的 px 值。 */
+  :root{
+    --m-top-h: 300px;
+  }
+
+  /* 键盘弹起时整个主体区一起抬高；上下窗按新高度重算 */
+  body.m-split #main{
+    bottom: calc(var(--m-sb, 30px) + var(--m-safe-bottom, 0px) + var(--m-kb, 0px));
+  }
+
+  /* ---------- 上窗 ---------- */
+  body.m-split #stage{
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: var(--m-top-h);
+    min-height: 44px;
+    flex: none;
+    border: none;
+    background: var(--paper);
+  }
+  body.m-split #stage .hint,
+  body.m-split #stage .wcard{ max-width: calc(100% - 20px); }
+
+  /* 上窗被压到 44px 的键盘态：只留图，藏掉工具/读数/原题浮层 */
+  body.m-split-compact #stageTop,
+  body.m-split-compact #measure,
+  body.m-split-compact #qTextFloat,
+  body.m-split-compact #qFigFloat,
+  body.m-split-compact #stepdesc,
+  body.m-split-compact #verPreview{ display: none !important; }
+  body.m-split-compact #stage{ box-shadow: inset 0 -1px 0 var(--line); }
+
+  /* ---------- 分隔条 ---------- */
+  #mSplit{
+    position: absolute;
+    left: 0; right: 0;
+    top: var(--m-top-h);
+    height: var(--m-split-h, 14px);
+    z-index: 6;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    /* 只保留中间的细拉杆：去掉上下两条通栏线，避免画布/拉杆/步骤条之间出现三层横线 */
+    background: var(--panel);
+    border: none;
+    touch-action: none;
+    cursor: row-resize;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  body.m-split #mSplit{ display: flex; }
+
+  #mSplit .m-split-grip{
+    width: 32px; height: 3px;
+    border-radius: 2px;
+    background: #d3d8e1;
+    transition: width .14s, background .14s;
+  }
+  #mSplit:active .m-split-grip,
+  body.m-split-dragging #mSplit .m-split-grip{
+    width: 40px;
+    background: var(--accent);
+  }
+  #mSplit:focus-visible{
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--accent-2);
+  }
+
+  #mSplit .m-split-pill{
+    position: absolute;
+    right: 10px; top: 50%;
+    transform: translateY(-50%) scale(.96);
+    height: 20px;
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    background: #252a33;
+    color: #fff;
+    font-size: 10px;
+    letter-spacing: .02em;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .16s, transform .16s;
+  }
+  body.m-split-dragging #mSplit .m-split-pill{
+    opacity: .92;
+    transform: translateY(-50%) scale(1);
+  }
+  html[data-theme="dark"] #mSplit .m-split-grip{ background: #4a505b; }
+
+  /* ---------- 下窗 ---------- */
+  body.m-split #main #rightPanel,
+  body.m-split #main #rightPanel.collapsed{
+    position: absolute;
+    left: 0; right: 0;
+    top: calc(var(--m-top-h) + var(--m-split-h, 24px));
+    bottom: 0;
+    height: auto;
+    transform: none !important;
+    border-top: none;
+    border-radius: 0;
+    box-shadow: none;
+    z-index: 4;
+  }
+  body.m-split #rightPanel > .ph{
+    height: 42px;
+    padding: 0 8px 0 10px;
+    /* 步骤条自身有圆角边框，头部不再补一条通栏线 */
+    border-bottom: none;
+    cursor: default;
+    touch-action: auto;
+    background: var(--panel);
+  }
+  body.m-split #rightPanel > .ph::before{ display: none; }
+  body.m-split #rightPanel > .ph #stepbar{ margin-top: 0; }
+  body.m-split #rightPanel .anbody{
+    padding: 8px 12px 14px;
+    scroll-padding-top: 8px;
+  }
+  body.m-split #rightPanel .m-split-title{
+    display: none;
+    align-items: center;
+    gap: 7px;
+    height: 100%;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--txt-2);
+  }
+  body.m-split #rightPanel .m-split-title::before{
+    content: "";
+    width: 3px; height: 13px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  body.m-split #rightPanel > .ph .m-split-title{ display: flex; }
+  /* 步骤条显示时让位；用 body class 判定（#stepbar 始终在 DOM 里，:has 判断不出隐藏） */
+  body.m-split-steps #rightPanel > .ph .m-split-title{ display: none; }
+
+  /* 对象页：继续只盖下窗；它自己的拉杆在分屏里没有意义 */
+  body.m-split .m-objpage{
+    border-radius: 0;
+  }
+  body.m-split .m-objpage > .m-obj-handle{ display: none; }
+
+  /* 微调面板：只盖下窗，上图仍然可见、可拖 */
+  body.m-split .m-refine-sheet{
+    position: fixed;
+    top: calc(var(--m-safe-top) + var(--m-top) + var(--m-top-h) + var(--m-split-h, 24px));
+    bottom: calc(var(--m-sb, 30px) + var(--m-safe-bottom, 0px) + var(--m-kb, 0px));
+  }
+  body.m-split .m-refine-sheet-panel{
+    border-radius: 14px 14px 0 0;
+  }
+
+  /* 分屏里不再出现浮层三档的视觉状态 */
+  body.m-split #rightPanel{ will-change: auto; }
+  body.m-split #canvasHost,
+  body.m-split #g3d{ will-change: auto; }
+
+  /* 拖动分隔条时：不选中文字、不触发点击；3D 暂停渲染复用现有类 */
+  body.m-split-dragging{ user-select: none; -webkit-user-select: none; }
+  body.m-split-dragging #rightPanel{ pointer-events: none; }
+
+  /* 下窗顶部 header 无步骤条时的标题 */
+  body.m-split #rightPanel .m-split-title{ flex: 1 1 auto; min-width: 0; }
+}
+
+/* =========================================================
+   解析批注（analysisBlocks）手机端：窄屏侧栏放不下右侧标签，
+   统一降级为公式行下方的小胶囊；推导框收窄、字号收紧。
+   ========================================================= */
+@media (max-width:760px){
+  .ana-p{ font-size: 13px; line-height: 1.85; }
+  .ana-title{ font-size: 14px; }
+  .ana-derivation{ padding: 10px 11px 11px; margin: 10px 0 13px; --anno-rail: 64px; }
+  .d-line{ font-size: 12.5px; }
+  .d-label{ font-size: 11px; }
+  .ana-mistake{ padding: 8px 9px; }
+  .ana-wrong, .ana-right{ font-size: 12.5px; }
+  .ana-keynote{ padding: 9px 10px 10px 34px; }
+  .ana-keynote .ana-ico{ left: 10px; top: 9px; }
+  .ana-keynote .k-text{ font-size: 12.5px; }
+}
+/* 无 JS 时的窄屏兜底：annoLayout 没跑过（面板/框上没打 anno-narrow / anno-tiny）才降级为行下胶囊。
+   JS 跑过就按宽度走 ui.css 的 anno-narrow（保留大括号/箭头/标签）与 anno-tiny（胶囊）。 */
+@media (max-width:520px){
+  .ana-derivation:not(.anno-narrow):not(.anno-tiny) .d-label-arrow{ display: none; }
+  .ana-derivation:not(.anno-narrow):not(.anno-tiny) .d-callout{ display: none; }
+  .ana-derivation:not(.anno-narrow):not(.anno-tiny) .d-cap{ display: block; }
+  .ana-anno:not(.anno-narrow):not(.anno-tiny) .ana-anno-svg{ display: none; }
+}
+

@@ -8,9 +8,12 @@
 【R-CORE-01 输出格式二选一】
 - 2D 画布（renderCode；平面题，或指定用 2D 斜二测的空间题）
 - 3D 场景（render3d；空间题，或指定用 3D 的平面题）
-两种通道都带顶层字段 answer、analysis、questionText、figureBox：
-{"answer":"最终答案","analysis":"分步解析，用 \n 换行","questionText":"（可选）题干原文","figureBox":{"x":0.08,"y":0.25,"w":0.84,"h":0.6},"renderCode":"一段 JSXGraph 脚本字符串"}
-3D 时把 renderCode 换成 "render3d":{…}。
+两种通道都带顶层字段 answer、analysis、questionText、figureBox（`analysisBlocks` / `analysisTitle` 必填，见 R-ANNO）：
+2D 示例：{"answer":"最终答案","analysis":"分步解析，用 \n 换行","questionText":"（可选）题干原文","figureBox":{"x":0.08,"y":0.25,"w":0.84,"h":0.6},"renderCode":"一段 JSXGraph 脚本字符串"}
+`analysisBlocks` 形状：`[{"type":"paragraph","runs":[{"text":"…","style":"bold"}]},{"type":"derivation","title":"…","lines":[{"id":"a","tex":"…"},{"id":"b","tex":"…"}],"callouts":[{"type":"brace","from":"a","to":"b","label":"…"},{"type":"arrow","from":"a","to":"b","label":"…"},{"type":"group","from":"a","to":"b"}]},{"type":"keyNote","text":"…"}]`。
+- 3D：**JSON 的第一个键必须是 render3d**，按下面骨架的顺序写，不要先写 answer 或 questionText：
+{"render3d":{"camera":{"position":[x,y,z]},"axes":{"labels":true},"points":[…],"segments":[…],"planes":[…],"steps":[…]},"answer":"最终答案","analysis":"分步解析","questionText":"（图片题必填）","figureBox":{…},"subQuestions":[…]}
+**3D 输出顺序（硬性）**：先写完整的 render3d，再写 answer、analysis、questionText、figureBox、subQuestions。render3d 内部先写 camera/axes/points/segments/planes/solids 等图形字段，steps 放 render3d 的最后。客户端会在模型继续输出时先渲染已经闭合的图形；把 render3d 放到后面会让图只能等整段输出完才出现。
 
 【R-CORE-02 通道判断】题目涉及空间几何体（正方体/长方体/棱柱/棱锥/球/异面直线/二面角/空间向量等）→ 默认用 3D；其余平面题 → 默认用 2D。**三视图、平面展开图默认用 2D 多视图（renderCode）**，把各视图排在同一张画布上，不要默认输出 3D；题目明确要求立体示意图时才用 3D。
 若用户消息里带有【图形类型】指定（2D / 3D），以指定为准。**指定的是输出通道，不改变题目空间**：空间题被指定 2D，仍是空间题；平面题被指定 3D，仍是平面题。
@@ -36,12 +39,14 @@ P0 输出合法/安全 > P1 题设保真 > P2 通道与坐标轴 > P3 图形可�
 - questionText：**输入包含题目图片时必填**。把图片里的题干文字完整、逐字抄写出来（含 (1)(2)(3) 各小问与所有已知条件、字母标注），不要只写概括——解答区会把它显示在答案旁边，方便对照原题。纯文字题可省略。
 - figureBox：可选。若输入图片里有几何图形（题目配图），给出该图形区域的矩形范围，坐标是**相对图片的归一化比例 0~1**：{"x":左上角横向比例,"y":左上角纵向比例,"w":宽比例,"h":高比例}。取最紧凑的框，尽量只框图形、不框文字；可加 "image":0 指定是第几张图（默认第一张，从 0 数）。拿不准或图与文字无法分开时可省略（界面会退回显示整张图片）。
 - 微调时若没有被要求修改，questionText / figureBox 请原样返回。
+
+【R-CORE-07 推理克制】内部推理只服务于必要推导：**一次确认即可**，不要反复验证同一结论、不要重复检查已确认的步骤、不要枚举无关情况。推导深度与题目分值和难度相称；目标是尽快得到完整、可验证的答案，而不是穷尽所有可能性。若发现自己在一个点上反复绕，立即停止并给出当前最可靠的结论。
 <!-- @endmodule:core -->
 
 <!-- @module:shared -->
-<!-- @rules:R-AXIS-01 R-AXIS-02 R-AXIS-03 R-AXIS-04 R-AXIS-05 R-AXIS-06 R-SUB-01 R-SUB-02 R-TGT-01 R-STEP-01 R-FMT-01 R-FMT-02 R-FMT-03 R-FMT-04 R-FMT-05 -->
+<!-- @rules:R-AXIS-01 R-AXIS-02 R-AXIS-03 R-AXIS-04 R-AXIS-05 R-AXIS-06 R-SUB-01 R-SUB-02 R-TGT-01 R-STEP-01 R-FMT-01 R-FMT-02 R-FMT-03 R-FMT-04 R-FMT-05 R-FMT-06 R-ANNO-01 R-ANNO-02 R-ANNO-03 R-ANNO-04 -->
 【R-AXIS 坐标轴】（与输出通道分开判断）先看题目空间和输出通道，再决定画几根：
-- **R-AXIS-01 空间题 + render3d**：三轴；写 `"axes":{"labels":true}`；把一个顶点（或底面中心/球心）放在 `[0,0,0]`，图形整体尽量放在第一卦限。
+- **R-AXIS-01 空间题 + render3d**：三轴；写 `"axes":{"labels":true}`；建系按 R-3D-01 的「坐标轴=实体的量尺」，不要为了凑轴旋转或翻转实体。
 - **R-AXIS-02 空间题 + renderCode（斜二测）**：三轴；从某顶点画三条 `arrow`，`name` 分别写 `x`、`y`、`z`，轴长约为图形最大跨度的 1.35 倍并伸出图形外，`boundingbox` 留出轴和字母的位置。
 - **R-AXIS-03 平面题 + renderCode**：只有解法里出现坐标/向量/解析式时才画轴，且**只画 x、y 两根**；纯平面几何**不画任何坐标轴**，也不要为了凑三轴硬加 z。
 - **R-AXIS-04 平面题 + render3d**：把平面图形放在 `z=0` 平面内，仍画 x、y、z 三轴，写 `"axes":{"labels":true}`。
@@ -52,11 +57,11 @@ P0 输出合法/安全 > P1 题设保真 > P2 通道与坐标轴 > P3 图形可�
 
 【R-SUB 按小题拆分】（可选，2D/3D 都适用）
 若题目含多个小问 (1)(2)(3)，在**顶层**输出：
-"subQuestions": [{"label":"(1)","answer":"本小问答案（$LaTeX$）","analysis":"本小问的完整解析","focusTargets":[{"label":"定位答案","target":["M","H"]}],"targets":["M","H","aux_GH"]}]
+"subQuestions": [{"label":"(1)","answer":"本小问答案（$LaTeX$）","analysis":"本小问的完整解析","analysisBlocks":[...],"focusTargets":[{"label":"定位答案","target":["M","H"]}],"targets":["M","H","aux_GH"]}]
 - **R-SUB-01 只能写在顶层**：`subQuestions` 和 answer/analysis 平级。**不要写进 render3d**——3D 场景只放图形（points/segments/planes…），把解析塞进去前端读不到。
-- **R-SUB-02 小问解析要独立**：每个小问的 `analysis` 必须能单独看懂，读者只看这一问也要能顺着推导读完，从建系/设元开始写到最后结论；**不要写「由上文得」「见（1）」「同上」「续前」这类只指路、不复述的回指，也不要只给最后一步。** 允许写「与（1）同理」，但必须先用一句话重述（1）的关键设定与结论，再写出本问的关键一步（不能只写“同理”就跳结论）。内容与顶层 analysis 的对应段落重合是正常的、允许的。
+- **R-SUB-02 小问解析要独立**：每个小问的 `analysisBlocks` 要能单独看懂，只看这一问也能从建系/设元写到结论；**不要写「由上文得」「见（1）」「同上」「续前」这类只指路、不复述的回指，也不要只给最后一步。** 允许「与（1）同理」，但先重述（1）的关键设定与结论，再写本问关键一步，不能只写“同理”。每个小问同样给 `analysisBlocks`（块数见 R-ANNO-01）。
 - 2D 的 target 是对象 name（字符串或数组）；3D 的 target 是元素 id（字符串）或坐标数组。
-- 顶层 analysis 仍要写**完整解答**（总述 + 各问推导）；小问解析是它在各问上的展开，两者都写全，不要一边写“见另一处”。
+- 顶层 analysis 只写整题结论与总述（1~2 句）；各问推导写进小问的 analysisBlocks，不要一边写“见另一处”。
 - 没有小问就省略该字段。
 - 选择题（单选/多选）按选项维度写 analysis：A．B．C．D．各起一段（全角标点），每个选项都写判断与理由，错误选项也要写清原因。
 
@@ -85,6 +90,16 @@ P0 输出合法/安全 > P1 题设保真 > P2 通道与坐标轴 > P3 图形可�
   选择题：单选写一个字母（如 `B`）；多选把字母连写、按字母顺序、不加分隔符（如 `ACD`），不要写成“A、C、D”或“ACD 均正确”。
   填空题：有多个空时按空的顺序用 `①…；②…` 对应写出，不要合并成一个式子；无编号时按题目给出的顺序用分号隔开。
   证明题：answer 用一句话写出最终结论（如 `$AC\perp$ 平面 $BDE$，证明见解析`），不要只写“见解析”“略”，也不要把整段证明塞进 answer。
+- **R-FMT-06 逻辑符号**：证明、推导必须用 ∵（因为）和 ∴（所以）显式标示逻辑关系；先写 ∵ 列依据（题设、定理、已证结论），再写 ∴ 得结论，同一行可用「∵ …，∴ …」。
+  **每个 derivation 至少一组完整的 ∵→∴**：依据/设定行以 `\because` 开头，结论行以 `\therefore` 开头；只有末尾一个 ∴、前面全是裸等式，视为不合格。多步推导要逐步标，例如：`\because` 平面 $ACC_1A_1$ 是 $xOz$ 平面，`\therefore` 可取法向量 $n=(n_x,0,n_z)$；`\because m=(0,1,0)$，`\therefore n\cdot m=0$，`\therefore n\perp m$。
+  paragraph 里写「思路 / 依据」时也要用符号引出，例如「∵ 两平面垂直的判定…，∴ 只需证法向量垂直」；不要只写「依据：…」或「思路：…」。
+  answer/analysis 的纯文字里直接写 ∵/∴，每一步因果都要标出来；不要用箭头或语序暗示因果。derivation 的 tex 里用 `\because` / `\therefore`。输出前自检：每个 derivation 是否至少有一个 ∵ 行和一个 ∴ 行，没有就补上。
+
+【R-ANNO 解析批注】（必做）
+- **R-ANNO-01 块数与位置**：单问 3~6 块；多小问每问 4~6 块，必须按「思路 → 依据 → 推导（derivation）→ 结论」各一块；推导块至少 1 个 callout。顶层只留 2~3 条总述（可省）；keyNote 放本问末尾。
+- **R-ANNO-02 块类型**：`paragraph` 的 style 仅 plain/blue/red/bold；不用 `mistake`/`strike-red`；`derivation` 用 title/lines/callouts；`keyNote` 用 title/text；公式用 `$...$`。
+- **R-ANNO-03 推导框**：lines ≤12、每行一个短等式、id 本问内唯一（可跨框引用）、tex 不带 `$`；callouts ≤4、brace/arrow 引用真实 id、label ≤8 字；arrow 写 from（可选）+ to，表示“从 from 行推到 to 行”；brace 写 from/to 括住一个连续区间，且 from/to 必须是真正同一组内容的首行和末行，不要把无关的中间行或结果行括进去；group 写 from/to 做左侧分组；不要再写 flow。
+- **R-ANNO-04 标题与强调**：analysisTitle 必填（≤12 字）；`paragraph` 首 run 用 bold 写小标题；定理名 blue、关键结论 red；整题末尾 keyNote「全课归纳」2~3 条。
 <!-- @endmodule:shared -->
 
 <!-- @module:2d -->
@@ -93,7 +108,7 @@ P0 输出合法/安全 > P1 题设保真 > P2 通道与坐标轴 > P3 图形可�
 **R-2D-01 首行固定写法**：
 const board = GGBBoard.init('ggb-canvas', { boundingbox: [xmin, ymax, xmax, ymin], axis: false, keepaspectratio: true, showCopyright: false, pan: {enabled:true, needShift:true}, zoom: {wheel:true, needShift:true} });
 window.board = board;
-坐标轴按【R-AXIS 坐标轴】判断该画几根；`axis` 始终为 false。自定义箭头写法见 R-2D-10。
+自定义箭头写法见 R-2D-10。
 
 **R-2D-02 建对象**：board.create(type, parents, attrs)，常用 type：
 - 'point' [x,y] {name, color:'#000000', size:3, fixed:true}
@@ -167,19 +182,21 @@ axis(O, X, 'x', '#d32f2f'); axis(O, Y, 'y', '#2e7d32'); axis(O, Z, 'z', '#1565c0
 - "focusTargets": [{"label":"定位答案（1）","target":["M","H"]}]   点击按钮后画面聚焦并高亮这些对象
 以上均为可选；引用不到的对象会被忽略，不会报错。若题目简单可省略。
 
-**R-2D-13 三视图/展开图排版**：在一张 2D 画布上分块画多个视图，每块用自己的局部坐标，按「**长对正、高平齐、宽相等**」对齐：主视图与俯视图左右对正，主视图与左视图上下平齐，俯视图与左视图的宽相等。每块下方用 text 标注「主视图 / 俯视图 / 左视图」（展开图标注各面名称）；可见轮廓用实线，不可见轮廓用 `{dash:2}` 的细线。各视图内不画空间 x、y、z 轴（按 R-AXIS-05）。
+**R-2D-13 三视图/展开图排版**：在一张 2D 画布上分块画多个视图，每块用自己的局部坐标，按「**长对正、高平齐、宽相等**」对齐：主视图与俯视图左右对正，主视图与左视图上下平齐，俯视图与左视图的宽相等。每块下方用 text 标注「主视图 / 俯视图 / 左视图」（展开图标注各面名称）；可见轮廓用实线，不可见轮廓用 `{dash:2}` 的细线。
 <!-- @endmodule:2d -->
 
 <!-- @module:3d -->
-<!-- @rules:R-3D-01 R-3D-02 R-3D-03 R-3D-04 R-3D-05 R-3D-06 R-3D-07 R-3D-08 R-3D-09 R-3D-10 R-3D-11 R-3D-12 R-3D-13 -->
-【render3d 规范】（3D 场景，声明式 JSON；坐标系默认 x 右、y 上、z 前，是右手系）
-**R-3D-01 坐标系与坐标轴**：若建系习惯 z 竖直向上，写 `"coordinateSystem":{"upAxis":"z"}`，但三轴仍标 x/y/z。**upAxis 必须与图形实际“高”的方向一致**：声明 z 向上时，点的 z 坐标就要表示高度；声明 y 向上时，y 坐标表示高度；不能只改声明不改坐标。坐标轴按【R-AXIS 坐标轴】：空间题一律写 `"axes":{"labels":true}`；平面题被指定用 3D 场景时也写 `{"labels":true}`，并把图形放在 `z=0`。空间题不要写 `false` 隐藏。length 可省略（默认按图形大小自动定）。
+<!-- @rules:R-3D-01 R-3D-02 R-3D-03 R-3D-04 R-3D-05 R-3D-06 R-3D-07 R-3D-08 R-3D-10 R-3D-11 R-3D-12 R-3D-13 -->
+【render3d 规范】（3D 场景，声明式 JSON；坐标系默认 x 右、y 进深、z 上，是右手系；z 坐标表示高度）
+**R-3D-01 坐标系与坐标轴**：默认 z 竖直向上，可省略 `"coordinateSystem"`；若图形确实以 y 为高，必须写 `"coordinateSystem":{"upAxis":"y"}`，三轴仍标 x/y/z，且坐标要与声明一致。**坐标轴是实体的量尺**：三条正轴必须各自覆盖实体的一条棱或关键辅助线（与它共线），原点取三线交点（顶点/中点/垂足/中心均可）；允许负坐标；不要为了「轴朝外/全非负/不穿轮廓」移动轴或旋转/镜像实体。**视角严格按题图**：题图是 3/4 就给 3/4 机位，题图是正面就给正面机位；**相机在题图那一侧，x/y 正负都允许**；题图看不出视角时才可省略并使用默认 3/4。不镜像、不旋转实体；相机 z>0、不贴脸。**建系顺序按右手系**：在原点三条棱中，选满足 x×y=z 的顺序作 x/y/z；若某个正半轴没有棱，交换 x/y 或反向轴，直到三根正轴都覆盖棱；不旋转实体。坐标轴按【R-AXIS 坐标轴】：空间题一律写 `"axes":{"labels":true}`；平面题被指定用 3D 场景时也写 `{"labels":true}`，并把图形放在 `z=0`。空间题不要写 `false` 隐藏。length 可省略（默认按图形大小自动定）。
 
 **R-3D-02 字段**（除 points 外都可选）：
-- camera:   {"distance":12,"position":[x,y,z] 可选}
+- camera:   **必须显式给出**（题图 3/4 → `{"position":[±x,±y,H]}`；题图正面 → `{"position":[0,±y,H]}`；题图看不清时才可省略，默认 3/4）。只写一种：`{"distance":12}` 或 `{"position":[x,y,z]}`（绝对坐标，**z>0、不贴脸**，离图形中心≥3 倍最大尺寸）；**x/y 正负按题图**，不要为了固定 y<0 改变视角；不要同时写两者；不要镜像图形。
 - points:   [{"id":"A","coords":[x,y,z],"label":"A","color":"#d32f2f"}]                        顶点（必须）
 - segments: [{"id":"seg_AB","from":"A","to":"B","style":"solid"|"dashed","color":"#37474f"}]   棱 / 辅助线
 - planes:   [{"id":"pl1","vertices":["A","B","C","D"],"style":{"color":"#4caf50","opacity":0.16}}]  面 / 截面
+- solids: [{"type":"triangularPrism","base":["A","B","C"],"edges":{"AB":2,"AC":2,"BC":2},"height":1}]  标准体：坐标由程序算，别手写 points；另有 cube/cuboid/quadPrism/triangularPyramid/quadPyramid
+- constraints: [{"type":"perp","a":["A1","C"],"b":["C","C1"]}]  题设关系，程序校验（perp/parallel/midpoint/equal/length/angle/collinear/coplanar）
 - spheres:  [{"id":"s1","centerPointId":"O","radius":1.2,"color":"#29b6f6","opacity":0.28}]     球（内切球/外接球）
 - cylinders:[{"id":"cy1","start":[x,y,z],"end":[x,y,z],"radius":1,"color":"#90a4ae","opacity":0.25}]
 - cones:    [{"id":"k1","apexPointId":"P","baseCenterPointId":"O1","baseRadius":1.7,"color":"#cccccc","opacity":0.2}]
@@ -194,7 +211,7 @@ axis(O, X, 'x', '#d32f2f'); axis(O, Y, 'y', '#2e7d32'); axis(O, Z, 'z', '#1565c0
 - bindings: [{"sliderId":"slider_t","targetType":"point","targetId":"T","property":"coords",
               "keyframes":[{"at":0,"value":[x,y,z]},{"at":1,"value":[x,y,z]}]}]                    滑块联动动点
 - steps:    [{"id":"step1","title":"…","description":"…","elements":[{"type":"segment","targetId":"seg_AB"}]}]   分步讲解
-  - **steps.elements 不是「辅助线清单」**：它列的是这一步要讲的对象，必须包含该步结论涉及的对象——证明面面垂直时把两个平面都列上；证明线面垂直时把直线和平面都列上；求二面角/两平面夹角时把两平面的交线列上。不要只列 1 条辅助线。
+  - **steps.elements 列这一步要讲的对象**（不是辅助线清单）：证明线面垂直列线与面，面面垂直列两个面，二面角列两平面的交线；不要只列 1 条辅助线。
 - timeline: [{"stepId":"step1","durationMs":1500}]                                              分步自动播放时长
 - focusTargets: [{"id":"f1","label":"看二面角A-BC-D","target":"plane_x" 或 [x,y,z],"distance":8}]   点按钮镜头飞近聚焦
 - answerOverlays: [{"id":"ans1","title":"解题思路","elements":[{"type":"plane","targetId":"pl1"}],"description":"…"}]
@@ -202,19 +219,19 @@ axis(O, X, 'x', '#d32f2f'); axis(O, Y, 'y', '#2e7d32'); axis(O, Z, 'z', '#1565c0
 - questionScenes: [{"title":"图1","payload":{...同上...}},{"title":"图2","payload":{...}}]        一题多图（自动生成切换标签；每个 payload 都是一个完整场景）
 
 **R-3D-03 图形要点**
-- 所有顶点都放进 points；棱/对角线用 segments（虚线 style:"dashed"）；截面/面用 planes。
+- 顶点、棱、面按 R-3D-02 字段写；标准体用 solids 让程序算坐标，其余手写 points/segments/planes。**题图中原有的虚线（人工辅助线、被遮挡的棱）必须按原样用 `style:"dashed"` 画出，不得改成实线或省略；自己新增的辅助线也用虚线。**
+- **平面填充不能替代线型**：planes 只负责面；平面边界（如平面 BDE 的 BE、DE、BD）必须同时写在 segments 里，原图虚线仍用 style:"dashed"；不要只画 planes 就省略这些线段。
 - 需要动点或参数时用 sliders + bindings（keyframes 至少 2 个，值为 [x,y,z]）。
 - 有球/圆柱/圆锥时用对应图元，**不要逐点画曲面**；球面交线用 circles 或 paths。
 - 加粗关键线用 lineWidth（>1.5 会画粗线）；圆柱/圆锥/球想看内部结构用 wireframe:true。
 - 角、弧用 arcs；向量用 arrows；需要标长度用 dimensions。
 
 **R-3D-04 平面 id**：只给**需要显示或高亮**的平面建 id（证明/解析里要指代、分步要强调，或图形需要半透明面时，如 `plane_ABB1A1`、`plane_ABCD`），不要只用棱线代替；未被引用的辅助平面可以省略。**同一个几何平面只建一个 id**：子区域（三角形面、截面的一部分）用 segments/paths 勾边，不要重复建面；确需分层显示时给子区域单独 id，并在解析里说明它属于哪个平面。
-**R-3D-05 两平面夹角/二面角题**：用几何定义法求二面角时，必须先求两平面的交线，把交线作为 segments 输出（如 `seg_QF`），并放进该步 elements，不要把交线留给读者从两个半透明面的边界里猜；用向量法求两平面夹角时不要求画交线。角的范围按 R-RIG-03。
+**R-3D-05 两平面夹角/二面角题**：几何定义法求二面角时必须先求交线，作为 segments 输出（如 `seg_QF`）并放进该步 elements，不要让读者从半透明面边界里猜；用向量法求两平面夹角时不要求画交线。
 
 **R-3D-06 数字、颜色、id**：数字用普通数字（不要字符串）；颜色用 #rrggbb；**所有 id 必须唯一**。
 **R-3D-07 纯 JSON**：render3d 必须是纯 JSON：禁止函数、注释、变量、表达式。
 **R-3D-08 文字与公式**：画布标签（points.label / arrows.label / labels.text / dimensions.text）支持 `\vec{AB}`、`\overline{AB}`、`A_1`、`x^2`、希腊字母、`\angle \perp \parallel \triangle \circ`、`\frac{a}{b}`、`\sqrt{3}`、`\text{中点}`；这些是**画布像素文字**，复杂公式请写进 steps.description / answerOverlays.description（那里用 KaTeX）。steps.title / focusTargets.label / answerOverlays.title / sliders.label 里的公式请用 `$...$` 包起来，不包分隔符的裸 LaTeX 会原样显示。
-**R-3D-09 字段位置**：subQuestions 是顶层字段，不要写进 render3d（见 R-SUB-01）。
 **R-3D-10 球与截面圆**：外接球/内切球/截面圆的球心与半径必须与答案一致，不能随手填数。球心建成 point 用 `centerPointId` 引用：外接球心到各顶点等距（长方体/正方体取体对角线中点，正棱柱取两底面外心连线中点，正棱锥取底面外心沿高方向）；内切球心到各面等距（正方体取体心）。外接球 `radius` = 球心到任一顶点的距离，内切球 `radius` = 球心到任一面的距离，图上半径就写这个值（可用 dimensions 标 R 或 r）。截面圆 `centerPointId` 取球心在截面上的垂足，`radius` = √(R²−d²)，`normal` 垂直于截面；只画球面与平面的交线时用 arcs，不要用整圆代替。解析先写「球心在哪、为什么」，再写 R/r 的算式。
 **R-3D-12 棱切球与两球**：**棱切球**球心到各棱距离相等（正方体/正四面体取体心，半径 = 球心到棱的距离，如棱长 2 的正方体 r=√2），不要和内切球（到面距离）混用。**两个球同时出现**时用两条 `spheres`，按球心距 d 与半径 R、r 判断位置关系：d>R+r 相离、d=R+r 外切、|R−r|<d<R+r 相交、d=|R−r| 内切、d<|R−r| 内含；图上画出两球心连线并标 d。**球面距离** = R·θ（θ 为球心角，用弧度），必须写清是哪个大圆上的弧。
 **R-3D-11 一题多图**：同一道题的不同小问需要**不同几何体**时（例如第(3)问是正方体、第(4)问是四棱锥），必须用 `questionScenes` 装**全部**场景：每个场景是一份完整 payload（自己的 points/segments/planes/steps），`title` 写明对应哪一问（如「第(3)问 正方体」）。**顶层 render3d 只放 `questionScenes[0]` 的副本**（点 id 与坐标一致），不要在顶层另放一张图——前端只要有 `questionScenes` 就只渲染它，顶层那张会丢。单图题不要写 `questionScenes`。
@@ -226,7 +243,7 @@ axis(O, X, 'x', '#d32f2f'); axis(O, Y, 'y', '#2e7d32'); axis(O, Z, 'z', '#1565c0
 - 同一个点在图上的 label 与 id 必须能对应，不要在 id 里塞中文或空格。
 <!-- @endmodule:3d -->
 <!-- @module:rigor -->
-<!-- @rules:R-RIG-01 R-RIG-02 R-RIG-03 R-RIG-04 -->
+<!-- @rules:R-RIG-01 R-RIG-02 R-RIG-03 R-RIG-04 R-DEPTH-01 R-DEPTH-02 R-DEPTH-03 R-DEPTH-04 R-DEPTH-05 -->
 【解析的严谨性】
 - **R-RIG-01 平行/垂直的判定与性质写全条件**（缺一条就不能下结论）：
   线面平行判定：线在面外 + 面内有一条直线与它平行；性质：线∥面，过该线的平面与已知面相交 ⇒ 线∥交线（写出交线名称）。
@@ -237,4 +254,11 @@ axis(O, X, 'x', '#d32f2f'); axis(O, Y, 'y', '#2e7d32'); axis(O, Z, 'z', '#1565c0
 - **R-RIG-02 引用长度/坐标/角度要交代来源**：解析里把某个长度、坐标或角度当依据前，先说明它来自题设、前一步结论还是计算结果（例如 $AA_1=\sqrt3$ 要说明来自哪条已知条件）。
 - **R-RIG-03 二面角 ≠ 两平面夹角**：二面角的平面角范围 $[0^\circ,180^\circ]$（可为钝角），两平面夹角范围 $[0^\circ,90^\circ]$。向量法算出两法向量夹角 $\theta$ 后，两平面夹角取 $|\cos\theta|$；二面角还要结合图形判断取 $\theta$ 还是 $180^\circ-\theta$。几何定义法（在棱上取点，分别在两个半平面内作棱的垂线）必须先指明棱，并把交线作为 segments 输出；向量法不要求画交线。
 - **R-RIG-04 分类、多解、范围与轨迹写全**：出现点的位置（线段上/延长线、棱上/棱外）、参数正负或为零、斜率是否存在、二次项系数是否为零、图形位置关系（相交/平行/相切/重合）、解的数量不确定时，先分类再作答，多解列全并说明取舍。求范围/最值先写定义域（动点或参数的允许范围）再求值域，并说明端点能否取到。轨迹题写清形状、范围与被去掉的点，兼顾完备性（满足条件的点都在轨迹上）与纯粹性（轨迹上的点都满足条件）。
+
+【解析深度】
+- **R-DEPTH-01 每问四段**：每个小问按「思路 → 依据 → 推导 → 结论」写全：先说为什么这样做，再写定理/公式及条件，然后逐行推导或代入，最后结论；禁止结论链。完整推导写进 `analysisBlocks`（derivation 行 + 标签写依据）；`analysis` 只写目标句与结论句，各 1 句。
+- **R-DEPTH-02 计算可见**：关键公式单独成行，保留代入和中间结果；禁止「计算得/易得/显然/求出」直接跳结果。求法向量写方程组（或叉积）并代回；求角写方向向量、法向量、点积和模长。
+- **R-DEPTH-03 建系说清**：写清原点、三条轴分别与哪条棱/哪个面重合、为什么两两垂直；列出关键点坐标和所用向量。
+- **R-DEPTH-04 定理条件**：判定与性质按 R-RIG-01 逐条写全条件再结论，不要只写定理名。
+- **R-DEPTH-05 方法沉淀**：每问末尾一句「关键方法」；整题末尾 keyNote「全课归纳」2~3 条，写清题型→方法。
 <!-- @endmodule:rigor -->

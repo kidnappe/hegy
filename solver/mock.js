@@ -26,7 +26,18 @@ const extra2dGeneric = {
   controls: [],
   focusTargets: [],
   subQuestions: [
-    { label: "(1)", answer: "$\\angle DFE = 10^\\circ$（mock 小问 1）", analysis: "AD 平分 $\\angle BAC$ ⇒ $\\angle BAD=\\angle DAC=40^\\circ$；$FE\\perp BC$，代入 $\\angle B=40^\\circ$、$\\angle C=60^\\circ$ 得 $\\angle DFE=10^\\circ$。", focusTargets: [] },
+    { label: "(1)", answer: "$\\angle DFE = 10^\\circ$（mock 小问 1）", analysis: "AD 平分 $\\angle BAC$ ⇒ $\\angle BAD=\\angle DAC=40^\\circ$；$FE\\perp BC$，代入 $\\angle B=40^\\circ$、$\\angle C=60^\\circ$ 得 $\\angle DFE=10^\\circ$。", focusTargets: [],
+      analysisTitle: "角平分线转化",
+      analysisBlocks: [
+        { type: "paragraph", runs: [
+          { text: "目标：把 ", style: "plain" },
+          { text: "$\\angle DFE$", style: "blue" },
+          { text: " 转到 ", style: "plain" },
+          { text: "$\\triangle DFE$", style: "bold" },
+          { text: " 里，再用外角关系。", style: "plain" }
+        ] },
+        { type: "keyNote", title: "关键方法", text: "角平分线 + 垂线，先转角再代入。" }
+      ] },
     { label: "(2)", answer: "$\\angle DFE = \\dfrac{1}{2}(\\beta-\\alpha)$（mock 小问 2）", analysis: "一般地，设 $\\angle B=\\alpha$、$\\angle C=\\beta$，由角平分线与垂直关系推导得 $\\angle DFE=\\frac{1}{2}(\\beta-\\alpha)$。", focusTargets: [] },
     { label: "(3)", answer: "$\\angle DFE = 10^\\circ$（mock 小问 3）", analysis: "结论与 (1) 一致：给定 $\\angle B=40^\\circ$、$\\angle C=60^\\circ$ 时 $\\angle DFE=10^\\circ$。", focusTargets: [] }
   ]
@@ -168,9 +179,50 @@ function reply(q, nImg, isRefine, broken, scopeQi, badRefine, target, force2, fo
     }, nImg);
   }
   if (is3d) return withQ({ answer: "见解析（mock 3D）", analysis: "这是 mock 的固定 3D 演示场景（正方体示例）——mock 是联调用测试模型，不会按题目真实作答。" + (force3 ? "（已按指定 3D 输出）" : "") + "\n你的题目：" + q.slice(0, 40) + (q.length > 40 ? "…" : "") + "\n（mock：收到 " + nImg + " 张图片）", render3d: cube3d }, nImg);
+  const annoDemo = [
+    { type: "paragraph", runs: [
+      { text: "先看 ", style: "plain" },
+      { text: "$AD$ 平分 $\\angle BAC$", style: "blue" },
+      { text: "，得到 $\\angle BAD=\\angle DAC=40^\\circ$。", style: "plain" }
+    ] },
+    { type: "mistake", wrong: "直接利用正弦定理求 $\\sin\\angle AEF$，得出 $EF\\perp AD$", correct: "先用余弦定理求出 $EF$ 长，再由勾股定理逆定理判断" },
+    { type: "paragraph", runs: [
+      { text: "关键一步：", style: "bold" },
+      { text: "$FE\\perp BC$", style: "blue" },
+      { text: "，把角的关系转到 $\\triangle DFE$ 上。", style: "plain" }
+    ] },
+    { type: "derivation", title: "余弦定理求折痕长", lines: [
+      { id: "l1", tex: "EF^2 = AE^2 + AF^2" },
+      { id: "l2", tex: "\\quad - 2AE \\cdot AF\\cos 30^\\circ" },
+      { id: "l3", tex: "\\Rightarrow EF = 2" },
+      { id: "l4", tex: "AE^2 + EF^2 = 12 + 4 = 16 = AF^2" },
+      { id: "l5", tex: "\\Rightarrow EF \\perp AD" }
+    ], callouts: [
+      { type: "brace", from: "l1", to: "l3", label: "边长代入" },
+      { type: "arrow", to: "l4", label: "勾股定理逆定理" },
+      { type: "flow", from: "l5" },
+      { type: "group", from: "l4", to: "l5" }
+    ] },
+    { type: "paragraph", runs: [
+      { text: "所以 ", style: "plain" },
+      { text: "$\\angle DFE=10^\\circ$", style: "red" },
+      { text: "。", style: "plain" }
+    ] },
+    { type: "derivation", title: "由垂直推出角度", lines: [
+      { id: "m1", tex: "\\angle DFE = \\tfrac{1}{2}(\\angle C - \\angle B)" },
+      { id: "m2", tex: "\\Rightarrow \\angle DFE = 10^\\circ" }
+    ], callouts: [
+      // 跨推导框引用：from 指向上一个推导框里的 l5，验证面板级锚点。
+      { type: "brace", from: "l5", to: "m2", label: "跨框" },
+      { type: "flow", from: "m2" }
+    ] },
+    { type: "keyNote", title: "关键方法", text: "折痕直角靠平面边角求；折叠不变定两线，线面垂直即破局。" }
+  ];
   return withQ({
     answer: "**关键结论**：$\\angle DFE = 10^\\circ$。由角平分线与垂直关系：$\\angle DFE=\\frac{1}{2}(\\angle C-\\angle B)$，代入得 $10^\\circ$。",
     analysis: "1) AD 平分 $\\angle BAC$ ⇒ $\\angle BAD=\\angle DAC=40^\\circ$。\n2) **关键一步**：$FE\\perp BC$ ⇒ 推出 $\\angle DFE$。\n3) 代入 $\\angle B=40^\\circ$、$\\angle C=60^\\circ$ 得 $\\angle DFE=10^\\circ$。" + (force2 ? "\n（已按指定 2D 输出，mock）" : "") + "\n（mock：收到 " + nImg + " 张图片）",
+    analysisTitle: "线线垂直证明",
+    analysisBlocks: annoDemo,
     renderCode: broken ? brokenCode : code,
     steps: extra2d.steps, controls: extra2d.controls, focusTargets: extra2d.focusTargets, subQuestions: extra2d.subQuestions
   }, nImg);

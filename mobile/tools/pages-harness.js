@@ -20,11 +20,13 @@ const { spawn } = require("child_process");
 const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 const PORT = 9412;
 const ROOT = path.resolve(__dirname, "..", "..");
-const OV = path.join(ROOT, "mobile/src/overlay");
+const OV = path.join(ROOT, "solver");   // 2026-11-28：浮层五件套已并入 solver/
 const OUT = path.join(__dirname, "shots");
 const TMP = path.join(ROOT, ".tmp");
 const PROFILE = path.join(TMP, "edge-pages-" + Date.now());
-const APP = "http://127.0.0.1:8099/solver/index.html";
+// 8099 常被另一条线占着（他们会重启），端口冲突时用 HJ_PORT=8100 另起一个
+const PORT_SRV = process.env.HJ_PORT || "8099";
+const APP = "http://127.0.0.1:" + PORT_SRV + "/solver/index.html";
 
 const W = Number(process.env.HJ_W || 412);
 const H = Number(process.env.HJ_H || 915);
@@ -124,7 +126,9 @@ async function main() {
   await page.evalIn("localStorage.setItem('hj_wizard_done','1');1");
 
   // 注入手机端样式与脚本（顺序同 prepare.js：layers → pages）
-  for (const css of ["mobile.css", "pages.css"]) {
+  // 2026-10-25：pages.css 已并进 mobile.css 末尾，这里只注入一个文件；
+  // 保留数组形式是为了以后真要拆第二层样式时不用改这段。
+  for (const css of ["mobile.css"]) {
     const p = path.join(OV, css);
     if (!fs.existsSync(p)) continue;
     await page.evalIn(

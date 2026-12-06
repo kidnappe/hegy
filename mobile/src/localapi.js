@@ -146,6 +146,9 @@
   function snapshot(t, final) {
     var d = { id: t.id, kind: t.kind, snippet: t.snippet || "", status: t.status, progress: Math.round(t.progress), stage: t.stage, received: t.received };
     if (t.reasoning) d.reasoning = t.reasoning;
+    // 流式过程中先解析出的 3D 场景：只带一份引用，前端收到后提前渲染。
+    // previewFresh 保证同一份场景只随事件推一次，避免每个增量都把整段 JSON 重新序列化。
+    if (!final && t.previewFresh && t.previewScene) d.preview = t.previewScene;
     // 追问是纯文本：running 时把当前已生成文本带出去（非流式时通常是空串）
     if (!final && t.kind === "chat") d.partial = t.partial || "";
     if (final) { d.result = t.result; d.error = t.error; d.message = t.message; d.err = t.err || null; }
@@ -155,6 +158,7 @@
     if (!t.subs.size) return;
     var snap = snapshot(t, final);
     t.subs.forEach(function (fn) { try { fn(snap); } catch (e) {} });
+    t.previewFresh = false;
   }
   function createTask(kind) {
     var id = "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -163,7 +167,8 @@
       received: 0, reasoning: 0, partial: "", result: null, error: null, message: "", err: null,
       subs: new Set(), timer: null, elapsedMs: 0, cancelled: false,
       ctrl: typeof AbortController !== "undefined" ? new AbortController() : null,
-      thinking: 0
+      thinking: 0, req: null, retries: 0, backgrounded: false, reqStartedAt: 0,
+      previewScene: null, previewAt: 0, previewFresh: false
     };
     TASKS.set(id, t);
     if (TASKS.size > 400) sweep();
@@ -194,9 +199,41 @@
     if (t.result) t.result.elapsedMs = t.elapsedMs;
     emit(t, true);
     t.subs.clear();
+    syncKeepAlive();
+  }
+  // 前台服务：只要有 running 任务就保持；全部结束就停，避免常驻通知。
+  function syncKeepAlive() {
+    var running = false;
+    TASKS.forEach(function (t) { if (t.status === "running") running = true; });
+    var api = root.HJSolve;
+    if (!api) return;
+    try { running ? api.start() : api.stop(); } catch (e) {}
+  }
+  function retryableBackgroundError(code) {
+    var s = String(code || "").toUpperCase();
+    return /TIMEOUT|NETWORK|ABORT|FETCH|EMPTY_REPLY|LLM_HTTP_5/.test(s);
+  }
+  // 后台被系统打断时，只有「快速失败」才原地重跑同一任务。
+  // 如果请求已经跑了很久才失败（多半是后台被冻结/读超时），从零重跑只会把总时长再翻一倍，
+  // 而且此时网络往往仍不可用；这种情况直接报错，等用户回前台后手动重试。
+  function retryBackgroundTask(t, code) {
+    if (!t.req || (t.retries || 0) >= 1 || !retryableBackgroundError(code)) return false;
+    var waited = Date.now() - (t.reqStartedAt || t.created);
+    if (waited > 90000) return false;
+    t.retries = (t.retries || 0) + 1;
+    if (t.timer) { clearInterval(t.timer); t.timer = null; }
+    t.status = "running"; t.progress = 6; t.stage = "后台中断，正在重试…";
+    t.error = null; t.message = ""; t.err = null; t.cancelled = false;
+    t.received = 0; t.reasoning = 0; t.thinking = Date.now(); t.thinkSec = -1;
+    t.ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    emit(t);
+    syncKeepAlive();
+    Promise.resolve().then(function () { return runTask(t, t.req); });
+    return true;
   }
   // 任务失败的唯一出口：短文案给界面，完整信息进日志。
   function failTask(t, code, message, httpStatus, meta, extra) {
+    if (t.backgrounded && retryBackgroundTask(t, code)) return;
     var info = core.classifyError(code, message, httpStatus);
     t.status = "error";
     t.error = code || "ERROR";
@@ -209,25 +246,108 @@
   }
   function startTask(kind, req) {
     var t = createTask(kind);
+    t.req = req;
     var lastMsg = Array.isArray(req.messages) && req.messages.length ? req.messages[req.messages.length - 1].content : "";
     t.snippet = String(req.instruction || req.question || lastMsg || "").replace(/\s+/g, " ").trim().slice(0, 24) || "(图片题)";
     Promise.resolve().then(function () { return runTask(t, req); });
+    syncKeepAlive();
     return t;
   }
 
   // ---------------- 配置解析（请求里带了就用请求的，否则读 Preferences） ----------------
   function resolveCfg(body) {
     var c = body && body.config;
-    if (c && c.baseUrl && c.apiKey) return Promise.resolve(c);
-    return cfgMod.getConfig();
+    var p = (c && c.baseUrl && c.apiKey) ? Promise.resolve(c) : cfgMod.getConfig();
+    return p.then(function (cfg) {
+      if (!cfg) return cfg;
+      // 手机端非流式：默认 low。V4.1 系列默认 high，遇到硬题会把 64K max_tokens
+      // 全烧在 reasoning 上（finish_reason=length、正文 0 字）→ MODEL_NOT_JSON。
+      // 显式带 effort 的配置优先（以后设置页要加档位也不用改这里）。
+      if (!cfg.effort) cfg = Object.assign({}, cfg, { effort: "low" });
+      return cfg;
+    });
   }
 
   // ---------------- 任务执行 ----------------
   function stageForDelta(t, n, rc) {
     t.received = n; t.reasoning = rc || 0;
-    // 阶段只描述当前动作；字数放在浮卡右侧的统计里，别在两行里各写一遍。
+    // 已经有增量就不要再用心跳把阶段改回「模型思考中」；阶段只描述当前动作。
+    if (n > 0 || rc > 0) t.thinking = 0;
     t.stage = (t.reasoning > 0 && n === 0) ? "模型推理中…" : "模型输出中…";
     emit(t);
+  }
+  // 从流式正文里挖出闭合的 render3d 对象：不依赖它前面是否是合法 JSON（模型可能先写代码块围栏），
+  // 也不依赖它后面还有多少字段——只做「找键 → 大括号配对」。
+  function extractRender3d(text) {
+    var key = '"render3d"';
+    var i = text.indexOf(key);
+    if (i < 0) return null;
+    var j = i + key.length;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    if (text[j] !== ":") return null;
+    j++;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    if (text[j] !== "{") return null;
+    var depth = 0, inStr = false, esc = false;
+    for (var k = j; k < text.length; k++) {
+      var ch = text[k];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === "{" || ch === "[") depth++;
+      else if (ch === "}" || ch === "]") {
+        depth--;
+        if (depth === 0) {
+          if (ch !== "}") return null;
+          try { return JSON.parse(text.slice(j, k + 1)); } catch (e) { return null; }
+        }
+      }
+    }
+    return null;   // 还没输出完
+  }
+  // 拿到完整 render3d 就推一次预览。只推一次：一个任务的图形在输出过程中不会变，
+  // 重复 emit 只会让前端反复重建 three.js 场景。
+  function maybePreview(t, content) {
+    if (!content || t.previewScene || t.kind === "chat") return;
+    if (content.indexOf('"render3d"') < 0) return;
+    var now = Date.now();
+    if (t.previewAt && now - t.previewAt < 150) return;
+    t.previewAt = now;
+    var scene = extractRender3d(content);
+    if (!scene || typeof scene !== "object") return;
+    try { scene = core.expandSolids(scene); } catch (e) {}
+    if (!scene || !Array.isArray(scene.points) || !scene.points.length) return;
+    t.previewScene = scene;
+    t.previewFresh = true;
+    t.stage = "图形已生成，正在写解析…";
+    emit(t);
+  }
+  // 前台且 WebView 有流式能力 → SSE；后台/不支持 → 原来的 CapacitorHttp 非流式。
+  function canStream() {
+    if (typeof window === "undefined" || typeof window.fetch !== "function") return false;
+    if (typeof document !== "undefined" && document.hidden) return false;
+    return !!(http && typeof http.streamChat === "function");
+  }
+  function callSolveModel(t, cfg, payload, callOpts) {
+    if (!canStream()) return http.chat(cfg, payload, callOpts);
+    return http.streamChat(cfg, payload, {
+      signal: t.ctrl ? t.ctrl.signal : null,
+      idleTimeout: 120000,
+      totalTimeout: 600000,
+      onDelta: function (n, content, rc) {
+        callOpts.onDelta(n, content, rc);
+        maybePreview(t, content);
+      }
+    }).catch(function (e) {
+      // 取消 / 超时 / 已经收到增量 / 服务端明确报错 → 不换通道，避免重复请求把一次解题变两次。
+      if (t.cancelled || (e && (e.code === "ABORT" || e.code === "TIMEOUT" || e.httpStatus))) throw e;
+      if ((t.received || 0) > 0 || (t.reasoning || 0) > 0) throw e;
+      return http.chat(cfg, payload, callOpts);
+    });
   }
   function runChatTask(t, req) {
     var meta = {};
@@ -237,6 +357,7 @@
       var payload = core.buildChatPayload(cfg, req);
       t.progress = 12; t.stage = "AI 正在回答…"; emit(t);
       startProgress(t, 90);
+      t.reqStartedAt = Date.now();
       return http.chat(cfg, payload, {
         signal: t.ctrl ? t.ctrl.signal : null,
         onDelta: function (n, content, rc) {
@@ -289,7 +410,8 @@
       var payload = built.payload;
       var promptInfo = built.prompt;
 
-      return http.chat(cfg, payload, callOpts).then(function (call) {
+      t.reqStartedAt = Date.now();
+      return callSolveModel(t, cfg, payload, callOpts).then(function (call) {
         if (t.cancelled) return null;
         var obj = core.parseModelJson(call.content);
         var attempts = 1;
@@ -308,12 +430,14 @@
           t.stage = "结果不完整，自动重试…（第 2 次）"; t.received = 0; t.reasoning = 0;
           t.progress = Math.min(t.progress, 40);
           t.thinking = Date.now(); t.thinkSec = -1;
+          t.previewScene = null; t.previewAt = 0; t.previewFresh = false;   // 第二次输出可能换图，允许重新推预览
           emit(t);
           payload = build(issues.issues.join("；") || "不是合法 JSON").payload;
           // 空正文通常 = 推理把预算吃光（finish_reason=length）。第二次直接给 128K，
           // 仍不够就带着 finish_reason / usage 进错误日志，别再记一条空 raw。
           if (!String(call.content || "").trim()) payload.max_tokens = 131072;
-          return http.chat(cfg, payload, callOpts).then(function (call2) {
+          t.reqStartedAt = Date.now();
+          return callSolveModel(t, cfg, payload, callOpts).then(function (call2) {
             if (t.cancelled) return null;
             var obj2 = core.parseModelJson(call2.content);
             var v2 = obj2 ? core.validateResult(obj2) : { ok: false, issues: ["不是合法 JSON"] };
@@ -385,20 +509,22 @@
     result.promptChannel = x.promptInfo.channel;
     result.promptBytes = x.promptInfo.bytes;
     result.view = core.cleanView(req.view);
+    if (x.isRefine) result.refined = true;
+    // 溯源字段由后端按请求回填，不信任模型回显。
+    // 微调与「未解题先给答案」共用这一段，区别只在 givenAtSolve（首解）。
+    var hasAnsImg = Array.isArray(req.answerImages) && req.answerImages.length > 0;
+    if (req.givenAnswer) result.givenAnswer = String(req.givenAnswer);
+    if (hasAnsImg) {
+      result.givenFromImage = true;
+      if (!req.givenAnswer) result.givenAnswer = String(result.givenAnswerText || "").trim() || "（答案图片）";
+    }
+    if (req.givenAnswer || hasAnsImg) {
+      result.givenScope = req.scope === "current" ? "current" : (req.scope === "option" ? "option" : "all");
+      result.givenQuestionIndex = Number.isInteger(req.questionIndex) ? req.questionIndex : -1;
+      result.givenOption = req.scope === "option" ? String(req.option || "").toUpperCase() : "";
+      if (!x.isRefine) result.givenAtSolve = true;
+    }
     if (x.isRefine) {
-      result.refined = true;
-      // 溯源字段由后端按请求回填，不信任模型回显
-      var hasAnsImg = Array.isArray(req.answerImages) && req.answerImages.length > 0;
-      if (req.givenAnswer) result.givenAnswer = String(req.givenAnswer);
-      if (hasAnsImg) {
-        result.givenFromImage = true;
-        if (!req.givenAnswer) result.givenAnswer = String(result.givenAnswerText || "").trim() || "（答案图片）";
-      }
-      if (req.givenAnswer || hasAnsImg) {
-        result.givenScope = req.scope === "current" ? "current" : (req.scope === "option" ? "option" : "all");
-        result.givenQuestionIndex = Number.isInteger(req.questionIndex) ? req.questionIndex : -1;
-        result.givenOption = req.scope === "option" ? String(req.option || "").toUpperCase() : "";
-      }
       // target=text 但答案数值真的变了、模型又没写提醒 → 服务端补一句（§63.7 P4 / §71）
       if (String(req.target || "auto") === "text") {
         var prevAns = String(((req.previous || {}).answer) || "").trim();
@@ -422,11 +548,20 @@
     body = body || {};
     var question = String(body.question || "").trim();
     if (question) { var e = core.checkText(question, core.Q_MAX); if (e) return bad(400, { error: "BAD_INPUT", message: e }); }
+    // 未解题阶段就给的答案（可选）：与「改答案」同一套口径，只是没有旧结果可参照。
+    var givenAnswer = String(body.givenAnswer || "").trim();
+    if (givenAnswer) {
+      var ge = core.checkText(givenAnswer, core.GIVEN_ANS_MAX);
+      if (ge) return bad(400, { error: "BAD_INPUT", message: ge });
+    }
     var im = core.checkImages(body.images);
     if (im.error) return bad(400, { error: "BAD_IMAGE", message: im.error });
+    var aim = core.checkImages(body.answerImages);
+    if (aim.error) return bad(400, { error: "BAD_IMAGE", message: aim.error });
     if (!question && !im.images.length) return bad(400, { error: "empty", message: "请填写题目或粘贴图片" });
     var t = startTask("solve", {
       mode: "solve", question: question, images: im.images,
+      answerImages: aim.images, givenAnswer: givenAnswer,
       grade: core.cleanGrade(body.grade), dim: body.dim, view: core.cleanView(body.view),
       config: body.config, stream: body.stream
     });
@@ -646,6 +781,24 @@
       if (t.status === "running") t.subs.add(sub);
       sub(snapshot(t, t.status !== "running"));
       return function () { t.subs.delete(sub); };
+    });
+  }
+
+  // App 切后台：标记 running 任务；回前台：清标记并补发当前状态。
+  // failTask 只在 backgrounded 且「快速失败」时原地重试；回到前台后不再自动重跑。
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("visibilitychange", function () {
+      var hidden = !!document.hidden;
+      TASKS.forEach(function (t) {
+        if (t.status !== "running") return;
+        if (hidden) {
+          t.backgrounded = true;
+        } else {
+          t.backgrounded = false;
+          emit(t);
+        }
+      });
+      syncKeepAlive();
     });
   }
 

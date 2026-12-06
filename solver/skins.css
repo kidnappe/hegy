@@ -7,9 +7,7 @@
    - 三套皮肤共用 primary #5b5bd6；--ok/--warn/--danger 是功能色，
      任何皮肤都不得把它们改成品牌紫以外的语义（可微调明度）。
    - 加载顺序：ui.css → skins.css。两文件对 html 的选择器特异性相同，
-     后加载的 skins.css 在 warm/swiss 上覆盖默认值；
-     这同时是"未设计组合"（warm/swiss × dark）的 CSS 兜底：
-     即使被塞进 data-theme="dark"，warm/swiss 的日间 token 仍然最后生效。
+     后加载的 skins.css 在 warm/swiss 上覆盖默认值；warm/swiss 各有独立的暗色 token 块。
    - default 皮肤不覆盖任何既有变量（那些值仍由 ui.css :root 与
      html[data-theme="dark"] 提供），只补充新 token——保证默认皮肤逐像素一致。
    ========================================================= */

@@ -10,7 +10,9 @@
   }
 
   function escHtml(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
-  function mathHTML(text) {
+  // 属性值还要转义引号，避免模型给的标题把 aria-label 截断
+  function escAttr(t) { return escHtml(t).replace(/"/g, "&quot;"); }
+  function mathHTML(text, opts) {
     // ① 先把字面量 "\n"（反斜杠 + n，模型偶尔用双转义写换行）还原成真换行。
     //    但绝不能在 $...$ 公式里动手：`\neq`、`\notin`、`\nu` 都是以 "\n" 开头的 LaTeX 命令，
     //    直接 replace(/\\n/g) 会把 `\overrightarrow{BM}\cdot\vec n=\lambda-1-\lambda=-1\neq0`
@@ -18,11 +20,26 @@
     //    做法：把 $...$ / $$...$$ / \[...\] / \(...\) 切成独立的「公式段」，只对非公式段做替换。
     var s = String(text == null ? "" : text);
     s = s.split(/(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$)/).map(function (seg, i) {
-      return (i % 2 === 1) ? seg : seg.replace(/\\n/g, "\n");
+      // 只把「后面不是字母」的 \n 当换行；\neq / \notin / \nu / \nabla 这类命令保留。
+      return (i % 2 === 1) ? seg : seg.replace(/\\n(?![A-Za-z])/g, "\n");
     }).join("");
     if (!window.katex || !window.katex.renderToString) return escHtml(s);
-    var store = [];
+    var store = [], symStore = [];
+    // 整段公式是否只有一个 ∵/∴（用于分句时避免符号单独成行）
+    function loneSymExpr(expr) {
+      var t = String(expr == null ? "" : expr)
+        .replace(/\\because/g, "∵").replace(/\\therefore/g, "∴")
+        .replace(/\\[,;:!]/g, "").replace(/\\[a-zA-Z]+/g, "")
+        .replace(/[{}]/g, "").replace(/[\s\u00a0]/g, "");
+      return /^[∵∴]+$/.test(t);
+    }
     function stash(expr, display) {
+      // 向量箭头：\vec 的小箭头在 12.5px 的推导行里只有约 1px，手机上几乎看不见；
+      // 统一换成 \overrightarrow（长箭头），小字号也能辨认。旧记录重新打开也会生效。
+      expr = String(expr == null ? "" : expr)
+        .replace(/\\vec\s*\{([^{}]{1,12})\}/g, "\\overrightarrow{$1}")
+        .replace(/\\vec\s+([A-Za-z])/g, "\\overrightarrow{$1}");
+      symStore.push(loneSymExpr(expr));
       var html;
       try {
         html = window.katex.renderToString(expr, { displayMode: display, throwOnError: false });
@@ -73,6 +90,59 @@
     // 模型偶尔会在关键结论两侧写 **加粗**（尤其追问流式输出）。
     // 转义后再处理，只认成对的 **，不会影响 $公式$（公式此时是 \u0000N\u0000 占位符）。
     s = s.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+    // 语义分句（解析区专用）：只在中文标点后换行，每个分句整体不拆；
+    // ∵/∴ 与后面的分句绑定，绝不单独成行。
+    // 公式此时仍是 \u0000N\u0000 占位符，按原子处理，所以不会被切断。
+    if (opts && opts.clause) {
+      var BOUND = /[，。；：、！？,;:!?]/;
+      var TAIL = /[”’」』）】》]/;
+      var cOut = "", cBuf = "", cDepth = 0;
+      var cVis = function (t) {
+        return String(t).replace(/<[^>]*>/g, "")
+          .replace(/\u0000(\d+)\u0000/g, function (m, i) { return symStore[Number(i)] ? "∵" : ""; })
+          .replace(/[\s\u00a0\u200b]/g, "");
+      };
+      var cFlush = function (force) {
+        if (!cBuf) return;
+        var v = cVis(cBuf);
+        if (!v && !force) return;                       // 纯空白：并到下一句
+        if (/^[∵∴]+$/.test(v) && !force) return;         // 只有 ∵/∴：并到下一句
+        cOut += '<span class="clause">' + cBuf + "</span><wbr>";
+        cBuf = "";
+      };
+      for (var ci = 0; ci < s.length; ci++) {
+        var ch = s[ci];
+        if (ch === "\u0000") {
+          var pm = /^\u0000(\d+)\u0000/.exec(s.slice(ci));
+          if (pm) { cBuf += pm[0]; ci += pm[0].length - 1; continue; }
+        }
+        if (ch === "<") {
+          var gt2 = s.indexOf(">", ci);
+          if (gt2 >= 0) {
+            var tag2 = s.slice(ci, gt2 + 1);
+            if (/^<strong\b/i.test(tag2)) cDepth++;
+            else if (/^<\/strong>/i.test(tag2)) cDepth = Math.max(0, cDepth - 1);
+            cBuf += tag2; ci = gt2; continue;
+          }
+        }
+        if (ch === "\n") {
+          // 换行前如果只剩 ∵/∴，丢掉这次换行，把符号并到下一行内容前。
+          if (cBuf && /^[∵∴]+$/.test(cVis(cBuf))) continue;
+          // 硬换行：纯公式行也要在这里收口，不能让它和下一行粘进同一个 inline-block。
+          if (/[^\s]/.test(cBuf)) cOut += '<span class="clause">' + cBuf + "</span><wbr>";
+          cBuf = ""; cOut += "\n"; continue;
+        }
+        cBuf += ch;
+        if (cDepth === 0 && BOUND.test(ch)) {
+          var ck = ci + 1;
+          while (ck < s.length && TAIL.test(s[ck])) { cBuf += s[ck]; ck++; }
+          ci = ck - 1;
+          cFlush(false);
+        }
+      }
+      cFlush(true);
+      s = cOut;
+    }
     s = s.replace(/\u0000(\d+)\u0000/g, function (m, i) { return store[Number(i)]; });
     // 换行统一转 <br>：容器不再使用 white-space:pre-wrap
     // （pre-wrap 会让 KaTeX 的 min-content 宽度计算把公式字符当成换行点，
@@ -155,18 +225,566 @@
     if (self && blocks === self && self.lead) {
       blocks = [{ tag: "", text: self.lead, lead: true }].concat(self);
     }
-    if (!blocks || blocks.length < 2) return mathHTML(text || "");
+    if (!blocks || blocks.length < 2) return mathHTML(text || "", { clause: true });
     var out = '<div class="ana-blks">', ci = 0;
     blocks.forEach(function (b) {
       var k = b.lead ? "lead" : String(ci % 4);
       if (!b.lead) ci++;
       out += '<div class="ana-blk' + (b.lead ? " lead" : "") + '" data-k="' + k + '">' +
         (b.tag ? '<span class="ana-tag">' + escHtml(b.tag) + "</span>" : "") +
-        '<div class="ana-tx">' + mathHTML(b.text) + "</div></div>";
+        '<div class="ana-tx">' + mathHTML(b.text, { clause: true }) + "</div></div>";
     });
     return out + "</div>";
   }
   window.anaHTML = anaHTML;
+
+  // ================= 解析批注（analysisBlocks） =================
+  // 模型只给结构化块（paragraph / mistake / derivation / keyNote），这里负责排版。
+  // 所有文字都先走 mathHTML（KaTeX），样式只来自白名单 class，不吃模型给的 HTML。
+  var ANNO_ICO = {
+    star: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23.9986 5L17.8856 17.4776L4 19.4911L14.0589 29.3251L11.6544 43L23.9986 36.4192L36.3454 43L33.9586 29.3251L44 19.4911L30.1913 17.4776L23.9986 5Z"/></svg>',
+    caution: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 5L2 43H46L24 5Z"/><path d="M24 19L24.0083 29"/><path d="M24 35L24 36"/></svg>',
+    edit: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 42H43"/><path d="M11 26.7199V34H18.3172L39 13.3081L31.6951 6L11 26.7199Z"/></svg>',
+    pushpin: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M32 4H16L20 7L16 20C16 20 10 24 10 28H20L24 44L28 28H38C38 24 34 21.1667 32 20L28 7L32 4Z"/></svg>',
+    aiming: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="24" cy="24" r="20"/><path d="M24 37V44"/><path d="M36 24H44"/><path d="M4 24H11"/><path d="M24 11V4"/></svg>'
+  };
+  function annoIco(name) {
+    return '<span class="ana-ico" aria-hidden="true">' + (ANNO_ICO[name] || "") + "</span>";
+  }
+  function annoTexHTML(tex) {
+    var t = String(tex == null ? "" : tex).trim();
+    if (!t) return "";
+    var delim = /[\$]|\\\(|\\\[/.test(t);
+    // 纯公式行：整体交给 KaTeX。含中文且没有 $ 分隔的推导行：不要整体包 $...$，
+    // 否则整行变成一个不可断的 KaTeX 块；交给 mathHTML 只渲染公式片段，中文按分句换行。
+    if (!delim && /[\u3400-\u9fff]/.test(t)) {
+      // R-ANNO-03 规定 derivation 的 tex 不带 $，但模型会写 \text{平面 }、\perp、A_1
+      // 这类裸 TeX。含 TeX 命令时整行交给 KaTeX；否则 markBare 会在中文/空格处
+      // 把 \text{ 截断成不完整公式，最终按字面量显示。
+      if (/\\(text|mathrm|mathbf|because|therefore|perp|parallel|cdot|frac|sqrt|left|right|vec|overrightarrow)\b|[_^]\{?[A-Za-z0-9\\]/.test(t)) {
+        return mathHTML("$" + t + "$", { clause: true });
+      }
+      return mathHTML(t, { clause: true });
+    }
+    if (!delim) {
+      // 纯公式里的顶层逗号（括号/大括号外的逗号）是天然分句点：
+      // 例如坐标列表 C(0,0,0),C₁(0,0,1),A(√3,0,-1) 可以按逗号换行，
+      // 但每个坐标整体不拆。括号内的逗号（C(0,0,0)）不会参与拆分。
+      var segs = [], buf = "", dep = 0;
+      for (var si = 0; si < t.length; si++) {
+        var sc = t[si];
+        if (sc === "\\") { buf += sc + (t[si + 1] || ""); si++; continue; }
+        if (sc === "{" || sc === "(" || sc === "[") dep++;
+        else if (sc === "}" || sc === ")" || sc === "]") dep = Math.max(0, dep - 1);
+        if (sc === "," && dep === 0) { segs.push(buf); buf = ""; continue; }
+        buf += sc;
+      }
+      segs.push(buf);
+      segs = segs.map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+      if (segs.length > 1) {
+        return mathHTML(segs.map(function (x) { return "$" + x + "$"; }).join(","), { clause: true });
+      }
+    }
+    return mathHTML(delim ? t : "$" + t + "$", { clause: true });
+  }
+  function annoRunsHTML(runs) {
+    return (runs || []).map(function (r) {
+      var h = mathHTML(r && r.text != null ? r.text : "", { clause: true });
+      var st = (r && r.style) || "plain";
+      if (st === "blue" || st === "red" || st === "strike-red") return '<span class="anno-' + st + '">' + h + "</span>";
+      if (st === "bold") return '<strong class="anno-bold">' + h + "</strong>";
+      return h;
+    }).join("");
+  }
+  function analysisBlocksHTML(blocks, title, label, bare, prose, qtext) {
+    if (!blocks || !blocks.length) return "";
+    var hasDeriv = false, hasParagraph = false;
+    for (var q = 0; q < blocks.length; q++) {
+      if (!blocks[q]) continue;
+      if (blocks[q].type === "derivation") hasDeriv = true;
+      if (blocks[q].type === "paragraph") hasParagraph = true;
+    }
+    // 推导行清理：模型偶尔把 ∵/∴ 或省略号单独写成一行。
+    //   1) 只有 ∵/∴ 的行并到下一行（没有下一行就并到上一行），绝不单独成行；
+    //   2) 只有省略号（… / ... / ⋯）或空内容的行直接去掉；
+    //   合并/删除时把旧行 id 映射到保留的行，callout 仍能定位。
+    function texBare(tex) {
+      return String(tex == null ? "" : tex).replace(/\$/g, "")
+        .replace(/\\because/g, "∵").replace(/\\therefore/g, "∴")
+        .replace(/\\[,;:!]/g, "").replace(/\\[a-zA-Z]+/g, "")
+        .replace(/[{}]/g, "").replace(/[\s\u00a0]/g, "");
+    }
+    function normLines(lines) {
+      var src = (lines || []).map(function (ln) {
+        return { id: String((ln && ln.id) || ""), tex: String((ln && ln.tex) == null ? "" : ln.tex) };
+      });
+      var alias = {}, out = [];
+      for (var i = 0; i < src.length; i++) {
+        var ln = src[i], vb = texBare(ln.tex);
+        var isSym = /^[∵∴]+$/.test(vb), isJunk = /^(?:\.{2,}|…+|⋯+|。+|·+|[，、；：,;:!?]+)$/.test(vb);
+        var tgt = null;
+        if (!vb || isJunk) {
+          tgt = (i + 1 < src.length) ? src[i + 1] : (out.length ? out[out.length - 1] : null);
+        } else if (isSym) {
+          if (i + 1 < src.length) {
+            tgt = src[i + 1];
+            var symTex = /^∵/.test(vb) ? "\\because" : "\\therefore";
+            var pre = /[\$]|\\\(|\\\[/.test(tgt.tex) ? "$" + symTex + "\\;$" : symTex + "\\;";
+            tgt.tex = pre + tgt.tex;
+          } else if (out.length) {
+            tgt = out[out.length - 1];
+            var symCmd2 = /^∵/.test(vb) ? "\\because" : "\\therefore";
+            var suf = /[\$]|\\\(|\\\[/.test(tgt.tex) ? "$" + symCmd2 + "$" : "\\;" + symCmd2;
+            tgt.tex += suf;
+          }
+        } else {
+          out.push(ln);
+          continue;
+        }
+        if (tgt && ln.id) alias[ln.id] = tgt.id || "";
+        // 没有可合并的目标：保留原行，至少不丢内容
+        if (!tgt) out.push(ln);
+      }
+      return { lines: out, alias: alias };
+    }
+    blocks.forEach(function (b) {
+      if (!b || b.type !== "derivation") return;
+      var nm = normLines(b.lines);
+      b.lines = nm.lines;
+      (b.callouts || []).forEach(function (c) {
+        if (!c) return;
+        if (c.from != null && nm.alias[String(c.from)] != null) c.from = nm.alias[String(c.from)];
+        if (c.to != null && nm.alias[String(c.to)] != null) c.to = nm.alias[String(c.to)];
+      });
+    });
+    var head = "";
+    if (!bare && (title || label || qtext)) {
+      var titleHtml = qtext ? mathHTML(qtext, { clause: true }) : (title ? mathHTML(title, { clause: true }) : (label ? "" : "解析思路"));
+      head = '<div class="ana-head">' +
+        (label ? '<span class="ana-chip">' + escHtml(label) + "</span>" : "") +
+        (titleHtml ? '<span class="ana-title">' + titleHtml + "</span>" : "") +
+        "</div>";
+    }
+    var out = '<div class="ana-anno">' + head;
+    // 去重：blocks 里已经有正文（paragraph）或推导（derivation）时，analysis 只是
+    // 同一份内容的纯文本兜底，不能再铺一遍；否则会出现「简略解答」和展开后的
+    // 「完整解答」两份一模一样的答案。只有 blocks 仅含 mistake / keyNote 时，
+    // analysis 才可能仍有独立正文，才显示。
+    if (prose && !hasDeriv && !hasParagraph) {
+      out += '<div class="ana-p ana-prose">' + mathHTML(prose, { clause: true }) + "</div>" +
+        '<div class="ana-anno-label">批注</div>';
+    }
+    // 面板级行序 + callout 编号：cid 在整个面板内唯一，大括号标签才能落到别的推导框里。
+    var order = [], labelAt = {}, perBlock = [], cid = 0;
+    blocks.forEach(function (b) {
+      if (!b || b.type !== "derivation") return;
+      (b.lines || []).forEach(function (ln) { order.push(String(ln.id || "")); });
+    });
+    blocks.forEach(function (b) {
+      if (!b || b.type !== "derivation") return;
+      var list = [];
+      (b.callouts || []).forEach(function (c) {
+        if (!c || !(c.label || c.type === "flow" || c.type === "group")) return;
+        var cc = { type: c.type, from: c.from, to: c.to, label: c.label, cid: cid++ };
+        list.push(cc);
+        if (c.type === "brace") {
+          var ia = order.indexOf(String(c.from || "")), ib = order.indexOf(String(c.to || ""));
+          if (ia < 0 || ib < 0) return;
+          var topId = order[Math.min(ia, ib)];
+          (labelAt[topId] = labelAt[topId] || []).push({ label: c.label, cid: cc.cid, kind: "brace" });
+        } else if (c.type === "arrow") {
+          var it = order.indexOf(String(c.to || ""));
+          if (it < 0) return;
+          (labelAt[order[it]] = labelAt[order[it]] || []).push({ label: c.label, cid: cc.cid, kind: "arrow" });
+        }
+      });
+      perBlock.push({ callouts: list });
+    });
+    var di = 0;
+    blocks.forEach(function (b) {
+      if (!b) return;
+      if (b.type === "paragraph") {
+        out += '<p class="ana-p">' + annoRunsHTML(b.runs) + "</p>";
+      } else if (b.type === "mistake") {
+        out += '<div class="ana-mistake">' +
+          (b.wrong ? '<div class="ana-wrong">' + annoIco("caution") + '<span class="ana-wrong-t">' + mathHTML(b.wrong, { clause: true }) + "</span></div>" : "") +
+          (b.correct ? '<div class="ana-right">' + annoIco("edit") + "<span>" + mathHTML(b.correct, { clause: true }) + "</span></div>" : "") +
+          "</div>";
+      } else if (b.type === "derivation") {
+        var callouts = perBlock[di++].callouts, caps = {};
+        callouts.forEach(function (c) {
+          if (c.type === "brace" || c.type === "flow" || c.type === "group") return;
+          var to = String(c.to || "");
+          (caps[to] = caps[to] || []).push(c);
+        });
+        var linesHtml = "";
+        (b.lines || []).forEach(function (ln) {
+          var id = escAttr(String(ln.id || ""));
+          // 蓝色批注与被标注的公式同处一行：标签进入该行右侧标注轨，垂直居中。
+          var railLabels = (labelAt[String(ln.id || "")] || []).map(function (t) {
+            return '<div class="d-label' + (t.kind === "arrow" ? " d-label-arrow" : "") + '" data-cid="' + t.cid + '">' +
+              escHtml(t.label) + "</div>";
+          }).join("");
+          var cap = (caps[ln.id] || []).map(function (c) {
+            return '<span class="d-cap d-cap-' + escHtml(c.type || "arrow") + '">' + escHtml(c.label) + "</span>";
+          }).join("");
+          linesHtml +=
+            '<div class="d-row d-line-row"><div class="d-cell">' +
+            '<div class="d-line" data-aid="' + id + '"><span class="math-wrap">' + annoTexHTML(ln.tex) + "</span>" + cap + "</div>" +
+            '</div><div class="d-rail">' + railLabels + '</div></div>';
+        });
+        out += '<div class="ana-derivation" role="group" aria-label="' + escAttr(b.title || "推导") + '"' +
+          (callouts.length ? ' data-callouts="' + encodeURIComponent(JSON.stringify(callouts)) + '"' : "") + ">" +
+          (b.title ? '<div class="d-title">' + annoIco("aiming") + "<span>" + mathHTML(b.title, { clause: true }) + "</span></div>" : "") +
+          '<div class="d-lines">' + linesHtml + "</div>" +
+          "</div>";
+      } else if (b.type === "keyNote") {
+        out += '<div class="ana-keynote">' + annoIco("pushpin") +
+          '<span class="k-title">' + mathHTML(b.title || "关键方法", { clause: true }) + "</span>" +
+          '<span class="k-text">' + mathHTML(b.text || "", { clause: true }) + "</span></div>";
+      }
+    });
+    // 面板级 SVG：跨推导框的括号/箭头画在这里，不会被后一个框的背景盖住。
+    return out + '<svg class="ana-anno-svg" aria-hidden="true"></svg>' + "</div>";
+  }
+  // 画推导框右侧的大括号 / 曲线箭头。自包含，会被 toString() 内联进导出页。
+  function annoLayout(root) {
+    root = root || document.getElementById("analysis") || document.body;
+    if (!root || !root.querySelectorAll) return;
+    var NS = "http://www.w3.org/2000/svg";
+    function mk(tag, attrs) {
+      var el = document.createElementNS(NS, tag);
+      Object.keys(attrs || {}).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+      return el;
+    }
+    // 面板级布局：所有推导框的 callout 画进同一个 SVG，坐标相对整个面板，
+    // 这样 from/to 指向另一个推导框里的行时也不会被后一个框的背景盖住。
+    Array.prototype.forEach.call(root.querySelectorAll(".ana-anno"), function (panel) {
+      // 重排入口：面板/推导框尺寸变化、<details> 展开、字体加载完成都重算一次。
+      // 监听挂在 panel 自身属性上，导出页把本函数 toString() 内联后同样生效。
+      if (!panel.__annoBound) {
+        panel.__annoBound = true;
+        var schedule = function () {
+          clearTimeout(panel.__annoT);
+          panel.__annoT = setTimeout(function () { annoLayout(root); }, 80);
+        };
+        if (typeof ResizeObserver !== "undefined") {
+          panel.__annoRO = new ResizeObserver(schedule);
+          panel.__annoRO.observe(panel);
+        }
+        panel.addEventListener("toggle", schedule, true);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
+      }
+      if (panel.__annoRO) {
+        Array.prototype.forEach.call(panel.querySelectorAll(".ana-derivation"), function (box) {
+          if (box.__annoObserved) return;
+          box.__annoObserved = true;
+          panel.__annoRO.observe(box);
+        });
+      }
+      var svg = panel.querySelector(".ana-anno-svg");
+      if (!svg) return;
+      // 旧版遗留的绝对定位标签清掉；现在标签在右轨正常流里。
+      Array.prototype.forEach.call(panel.querySelectorAll(".d-callout"), function (n) { n.remove(); });
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+      var pw = panel.clientWidth || 0;
+      var narrow = pw > 0 && pw < 420;
+      var tiny = pw > 0 && pw < 300;
+      panel.classList.toggle("anno-narrow", narrow && !tiny);
+      panel.classList.toggle("anno-tiny", tiny);
+      var boxes = Array.prototype.slice.call(panel.querySelectorAll(".ana-derivation"));
+      boxes.forEach(function (box) {
+        var w = box.clientWidth || 0;
+        var bn = w > 0 && w < 420, bt = w > 0 && w < 300;
+        box.classList.toggle("anno-narrow", bn && !bt);
+        box.classList.toggle("anno-tiny", bt);
+      });
+      if (tiny) return;
+      var pb = panel.getBoundingClientRect();
+      if (!pb.width || !pb.height) return;
+      // 关键：不设 viewBox。用户单位 = CSS 像素，面板变高时不会按
+      // preserveAspectRatio 把整张图缩放/垂直居中（展开后箭头错位的主因）。
+      svg.removeAttribute("viewBox");
+      svg.setAttribute("width", pb.width);
+      svg.setAttribute("height", pb.height);
+      var allLines = Array.prototype.slice.call(panel.querySelectorAll(".d-line"));
+      function idxOf(id) {
+        for (var i = 0; i < allLines.length; i++) {
+          if (allLines[i].getAttribute("data-aid") === String(id)) return i;
+        }
+        return -1;
+      }
+      function rectOf(id) {
+        var i = idxOf(id);
+        if (i < 0) return null;
+        var m = allLines[i].querySelector(".math-wrap") || allLines[i];
+        var r = m.getBoundingClientRect();
+        return {
+          top: r.top - pb.top, bottom: r.bottom - pb.top, mid: (r.top + r.bottom) / 2 - pb.top,
+          left: r.left - pb.left, right: r.right - pb.left
+        };
+      }
+      function rangeRight(idA, idB) {
+        var ia = idxOf(idA), ib = idxOf(idB);
+        if (ia < 0 || ib < 0) return 0;
+        if (ia > ib) { var t = ia; ia = ib; ib = t; }
+        var max = 0;
+        for (var j = ia; j <= ib; j++) {
+          var m = allLines[j].querySelector(".math-wrap") || allLines[j];
+          max = Math.max(max, m.getBoundingClientRect().right - pb.left);
+        }
+        return max;
+      }
+      function rangeLeft(idA, idB) {
+        var ia = idxOf(idA), ib = idxOf(idB);
+        if (ia < 0 || ib < 0) return 0;
+        if (ia > ib) { var t = ia; ia = ib; ib = t; }
+        var min = 1e9;
+        for (var j = ia; j <= ib; j++) {
+          var m = allLines[j].querySelector(".math-wrap") || allLines[j];
+          min = Math.min(min, m.getBoundingClientRect().left - pb.left);
+        }
+        return min === 1e9 ? 0 : min;
+      }
+      var arrows = [], flows = [], groups = [], braces = [];
+      boxes.forEach(function (box) {
+        if (box.classList.contains("anno-tiny")) return;
+        var raw = box.getAttribute("data-callouts") || "";
+        if (!raw) return;
+        var list = [];
+        try { list = JSON.parse(decodeURIComponent(raw)) || []; } catch (e) { return; }
+        var br = box.getBoundingClientRect();
+        var boxRight = br.right - pb.left, boxBottom = br.bottom - pb.top;
+        list.forEach(function (c) {
+          // flow 只有 from、没有 to，会画成一条越过蓝框的“无主箭头”；不再渲染。
+          if (c.type === "flow") return;
+          if (c.type === "group") { groups.push(c); return; }
+          if (c.type === "brace") {
+            // 标签与首行同处一行；括号两端对准首行、末行公式的垂直中心。
+            // 不能取行列盒子的 top/bottom：行高大于字形，底端会落进两行之间的空隙，
+            // 看上去像指向了下一行。对准 mid 后，起点和箭头分别明确落在首行/末行。
+            var ra = rectOf(c.from), rb = rectOf(c.to);
+            if (!ra || !rb) return;
+            braces.push({
+              top: Math.min(ra.mid, rb.mid), bottom: Math.max(ra.mid, rb.mid),
+              lineRight: rangeRight(c.from, c.to), toRight: rb.right
+            });
+            return;
+          }
+          // arrow：标签与目标行同一行；有 from 时从源行公式右缘出发，无 from 时从标签向左指。
+          var a = rectOf(c.to);
+          var lab2 = panel.querySelector('.d-label[data-cid="' + c.cid + '"]');
+          if (!a || !lab2) return;
+          var lr = lab2.getBoundingClientRect();
+          if (!lr.width) return;
+          var fromR = (c.from != null && String(c.from) !== String(c.to)) ? rectOf(c.from) : null;
+          if (fromR) {
+            arrows.push({
+              hasFrom: true,
+              x0: fromR.right + 4, y0: fromR.mid,
+              x1: a.right + 4, y1: a.mid,
+              labelLeft: lr.left - pb.left
+            });
+          } else {
+            arrows.push({
+              hasFrom: false,
+              x0: lr.left - pb.left - 2, y0: a.mid,
+              x1: a.right + 4, y1: a.mid,
+              labelLeft: lr.left - pb.left
+            });
+          }
+        });
+      });
+      var color = "#2f6fed";
+      // 箭头：有 from 时从源行公式右缘出发（起点小圆点）→ 竖线 → 目标行公式右缘（箭头）；
+      // 无 from 时标签与目标行同一行，向左短横线指向公式。
+      arrows.forEach(function (it) {
+        var x0 = it.x0, y0 = it.y0, x1 = it.x1, y1 = it.y1;
+        if (!it.hasFrom) {
+          var sx = Math.max(x0, x1 + 8);
+          svg.appendChild(mk("path", {
+            d: "M " + sx + " " + y0 + " L " + x1 + " " + y1,
+            fill: "none", stroke: color, "stroke-width": "1.6",
+            "stroke-linecap": "round", "stroke-linejoin": "round"
+          }));
+        } else {
+          // 竖线放在「公式列 → 标签列」之间的连接通道里：
+          // 离标签 4px，且至少离开公式右缘 3px，绝不压到蓝字。
+          var labLeft = it.labelLeft;
+          var xr = Math.min(labLeft - 4, pb.width - 2);
+          if (xr < x1 + 3) xr = x1 + 3;
+          if (xr > labLeft - 2) xr = labLeft - 2;
+          var dy = y1 - y0;
+          var dir = dy >= 0 ? 1 : -1;
+          var side = xr >= x0 ? 1 : -1;
+          var r = Math.min(8, Math.abs(dy) / 2, Math.abs(xr - x0) / 2, Math.max(0, (xr - x1) / 2));
+          if (!isFinite(r) || r < 0) r = 0;
+          var xTop = xr - side * r;
+          var d;
+          if (Math.abs(dy) < 1.5) {
+            d = "M " + x0 + " " + y0 + " L " + x1 + " " + y1;
+          } else {
+            d = "M " + x0 + " " + y0 +
+              " L " + xTop + " " + y0 +
+              " Q " + xr + " " + y0 + " " + xr + " " + (y0 + dir * r) +
+              " L " + xr + " " + (y1 - dir * r) +
+              " Q " + xr + " " + y1 + " " + (xr - r) + " " + y1 +
+              " L " + x1 + " " + y1;
+          }
+          svg.appendChild(mk("path", {
+            d: d, fill: "none", stroke: color, "stroke-width": "1.6",
+            "stroke-linecap": "round", "stroke-linejoin": "round"
+          }));
+          // 起点小圆点：明确“从这一行出发”。
+          svg.appendChild(mk("circle", { cx: x0, cy: y0, r: "2.2", fill: color }));
+        }
+        // 开口箭头：尖端正好落在 (x1, y1)。
+        var ah = 5;
+        svg.appendChild(mk("path", {
+          d: "M " + (x1 + ah) + " " + (y1 - ah * 0.8) + " L " + x1 + " " + y1 + " L " + (x1 + ah) + " " + (y1 + ah * 0.8),
+          fill: "none", stroke: color, "stroke-width": "1.7",
+          "stroke-linecap": "round", "stroke-linejoin": "round"
+        }));
+      });
+      // 右侧蓝色大括号：上端短勾、下端收成向左的箭头指到结论行；标签在行组上方，不画连线。
+      braces.forEach(function (it) {
+        var x = it.lineRight + 3, r = narrow ? 4 : 7, k = narrow ? 3 : 5;
+        var yTop = it.top, yBot = it.bottom, yMid = (yTop + yBot) / 2;
+        var xBot = Math.min(x, it.toRight + 3);
+        var hs = narrow ? 4.2 : 5.2;
+        // 起点小圆点：和箭头保持一致，明确括号从首行出发。
+        svg.appendChild(mk("circle", { cx: x, cy: yTop, r: "2.2", fill: "#2f6fed" }));
+        svg.appendChild(mk("path", {
+          d: "M " + x + " " + yTop + " L " + (x + r) + " " + yTop +
+            " C " + (x + r + k) + " " + yTop + ", " + (x + r + k) + " " + (yMid - 5) + ", " + (x + r + k) + " " + yMid +
+            " C " + (x + r + k) + " " + (yMid + 5) + ", " + (x + r + k) + " " + yBot + ", " + (x + r) + " " + yBot +
+            " L " + (xBot + hs) + " " + yBot,
+          fill: "none", stroke: "#2f6fed", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round"
+        }));
+        svg.appendChild(mk("path", {
+          d: "M " + xBot + " " + yBot + " L " + (xBot + hs) + " " + (yBot - hs * 0.72) + " L " + (xBot + hs) + " " + (yBot + hs * 0.72) + " Z",
+          fill: "#2f6fed"
+        }));
+      });
+      // 越框曲线箭头：从某行右侧起笔，弯出框右边缘，沿框外下行，箭头朝下——表示这一步交给下一步。
+      flows.forEach(function (f) {
+        var c = f.c;
+        var fr = rectOf(c.from);
+        if (!fr) return;
+        var fx0 = fr.right + 3, fy0 = fr.mid;
+        var fxOut = Math.max(f.boxRight + (narrow ? 6 : 10), fx0 + 18);
+        var fyEnd = Math.max(f.boxBottom + 6, fy0 + 24);
+        var frr = Math.min(20, (fyEnd - fy0) * 0.5);
+        var fs = narrow ? 4.4 : 5.4;
+        svg.appendChild(mk("path", {
+          d: "M " + fx0 + " " + fy0 + " C " + (fx0 + 12) + " " + fy0 + ", " + fxOut + " " + fy0 + ", " + fxOut + " " + (fy0 + frr) +
+            " L " + fxOut + " " + (fyEnd - fs),
+          fill: "none", stroke: "#2f6fed", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round"
+        }));
+        svg.appendChild(mk("path", {
+          d: "M " + fxOut + " " + fyEnd + " L " + (fxOut - fs * 0.72) + " " + (fyEnd - fs) + " L " + (fxOut + fs * 0.72) + " " + (fyEnd - fs) + " Z",
+          fill: "#2f6fed"
+        }));
+      });
+      // 左侧黑色分组大括号：跨 from~to 几行，纯分组，不带箭头也不带标签（颜色跟正文，深浅色都吃 --txt）。
+      groups.forEach(function (c) {
+        var ga = rectOf(c.from), gb = rectOf(c.to);
+        if (!ga || !gb) return;
+        var gTop = Math.min(ga.top, gb.top), gBot = Math.max(ga.bottom, gb.bottom), gMid = (gTop + gBot) / 2;
+        var gx = Math.max(2, rangeLeft(c.from, c.to) - 2);
+        var gr = narrow ? 3.5 : 5, gk = narrow ? 2.5 : 4;
+        svg.appendChild(mk("path", {
+          "class": "d-group",
+          d: "M " + gx + " " + gTop + " L " + (gx - gr) + " " + gTop +
+            " C " + (gx - gr - gk) + " " + gTop + ", " + (gx - gr - gk) + " " + (gMid - 5) + ", " + (gx - gr - gk) + " " + gMid +
+            " C " + (gx - gr - gk) + " " + (gMid + 5) + ", " + (gx - gr - gk) + " " + gBot + ", " + (gx - gr) + " " + gBot +
+            " L " + gx + " " + gBot,
+          fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round"
+        }));
+      });
+    });
+  }
+  var annoResizeT = 0;
+  window.addEventListener("resize", function () {
+    clearTimeout(annoResizeT);
+    annoResizeT = setTimeout(function () { annoLayout(document.getElementById("analysis")); }, 120);
+  });
+  // 小问题目：从 questionText 里取「(1) …」到「(2) …」之间的原文。
+  // 取最后一个匹配，避免题干里「如图(1)」之类的干扰。
+  function subQText(rec, label, idx) {
+    var qt = String((rec && rec.questionText) || "");
+    if (!qt) return "";
+    var num = String(label || "").replace(/[^0-9]/g, "") || String((idx || 0) + 1);
+    var re = new RegExp("[（(]\\s*" + num + "\\s*[）)]", "g"), ms = [], m;
+    while ((m = re.exec(qt))) ms.push(m);
+    if (!ms.length) return "";
+    var pick = ms[ms.length - 1];
+    var start = pick.index + pick[0].length;
+    var nr = new RegExp("[（(]\\s*" + (Number(num) + 1) + "\\s*[）)]");
+    var nm = nr.exec(qt.slice(start));
+    var end = nm ? start + nm.index : qt.length;
+    var txt = qt.slice(start, end).trim().replace(/^[：:、,，；;\s]+/, "").trim();
+    return txt;
+  }
+  function analysisPanelHTML(rec, i) {
+    var s = (i >= 0 && rec && rec.subQuestions) ? rec.subQuestions[i] : null;
+    if (s) {
+      if (s.analysisBlocks && s.analysisBlocks.length) {
+        return analysisBlocksHTML(s.analysisBlocks, s.analysisTitle || "", s.label || ("(" + (i + 1) + ")"), false, s.analysis || "", subQText(rec, s.label, i));
+      }
+      var qt0 = subQText(rec, s.label, i);
+      return '<div class="ana-anno"><div class="ana-head"><span class="ana-chip">' + escHtml(s.label || ("(" + (i + 1) + ")")) + "</span>" +
+        '<span class="ana-title">' + (qt0 ? mathHTML(qt0, { clause: true }) : mathHTML(s.analysisTitle || "解析思路")) + "</span></div>" +
+        '<div class="ana-p">' + mathHTML(s.analysis || "") + "</div></div>";
+    }
+    // “全部”视图：有小问 blocks 时按小问拼接，避免顶层摘要盖住各问的完整推导。
+    var subs = (rec && rec.subQuestions) || [];
+    var panels = [];
+    for (var j = 0; j < subs.length; j++) {
+      var q = subs[j];
+      if (!q) continue;
+      if (q.analysisBlocks && q.analysisBlocks.length) {
+        panels.push(analysisBlocksHTML(q.analysisBlocks, q.analysisTitle || "", q.label || ("(" + (j + 1) + ")"), false, q.analysis || "", subQText(rec, q.label, j)));
+      } else if (q.analysis) {
+        var qt = subQText(rec, q.label, j);
+        panels.push('<div class="ana-anno"><div class="ana-head">' +
+          '<span class="ana-chip">' + escHtml(q.label || ("(" + (j + 1) + ")")) + "</span>" +
+          '<span class="ana-title">' + (qt ? mathHTML(qt, { clause: true }) : mathHTML(q.analysisTitle || "解析思路")) + "</span></div>" +
+          '<div class="ana-p">' + mathHTML(q.analysis) + "</div></div>");
+      }
+    }
+    if (panels.length) {
+      var out = (rec && rec.analysisTitle)
+        ? '<div class="ana-head"><span class="ana-title">' + mathHTML(rec.analysisTitle) + "</span></div>"
+        : "";
+      out += panels.join("");
+      // 顶层只保留总结型 keyNote（如“全课归纳”），不再重复各问的段落。
+      var tail = ((rec && rec.analysisBlocks) || []).filter(function (b) { return b && b.type === "keyNote"; });
+      if (tail.length) out += analysisBlocksHTML(tail, "", "", true);
+      return out;
+    }
+    var blocks = rec && rec.analysisBlocks;
+    if (blocks && blocks.length) {
+      return analysisBlocksHTML(blocks, (rec && rec.analysisTitle) || "", "", false, (rec && rec.analysis) || "");
+    }
+    return anaHTML((rec && rec.analysis) || "", subs);
+  }
+  window.HJAnno = {
+    html: analysisBlocksHTML,
+    panel: analysisPanelHTML,
+    layout: annoLayout,
+    boot: function (root) {
+      root = root || document.getElementById("analysis");
+      var fn = function () { annoLayout(root); };
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () {
+          requestAnimationFrame(function () { requestAnimationFrame(fn); });
+        });
+      } else {
+        requestAnimationFrame(function () { requestAnimationFrame(fn); });
+      }
+    }
+  };
 
   // 「全部」视图的答案：有小问就按 (1)(2)(3) 分块显示，点某块可直接跳到该问。
   // 之前直接渲染顶层 answer（模型常写成「（1）…；（2）…」一整行），看上去没有分问。
@@ -196,7 +814,7 @@
 
   var PRESETS = [
     { name: "— 选择预设 —", base: "", hint: "", site: "" },
-    { name: "DeepSeek", base: "https://api.deepseek.com/v1", hint: "deepseek-flash", site: "https://platform.deepseek.com/api_keys" },
+    { name: "DeepSeek", base: "https://api.deepseek.com/v1", hint: "deepseek-flash", models: ["deepseek-chat", "deepseek-flash", "deepseek-v4-pro"], site: "https://platform.deepseek.com/api_keys" },
     { name: "OpenAI", base: "https://api.openai.com/v1", hint: "gpt-4o-mini", site: "https://platform.openai.com/api-keys" },
     { name: "Kimi (Moonshot)", base: "https://api.moonshot.cn/v1", hint: "moonshot-v1-8k", site: "https://platform.moonshot.cn/console/api-keys" },
     { name: "通义千问 (DashScope)", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", hint: "qwen-plus", site: "https://bailian.console.aliyun.com/" },
@@ -386,7 +1004,7 @@
     if (p.base) $("fBase").value = p.base;
     $("fModel").value = "";
     $("fModel").placeholder = p.hint || "点“获取列表”，或手动输入模型名";
-    setModelOptions([]);
+    setModelOptions(p.models || []);
     hideMenu();
     $("cfgMsg").className = "msg"; $("cfgMsg").textContent = p.base ? "已填入接口地址，点“获取列表”拉取该服务商的真实模型" : "";
   };
@@ -401,9 +1019,10 @@
     $("fPin").value = c.priceIn != null ? c.priceIn : "";
     $("fPout").value = c.priceOut != null ? c.priceOut : "";
     $("fCur").value = c.currency || "";
-    modelOptions = c.model ? [c.model] : [];
     var idx = -1;
     for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].base && PRESETS[i].base === c.baseUrl) idx = i;
+    modelOptions = (idx >= 0 && PRESETS[idx].models) ? PRESETS[idx].models.slice() : [];
+    if (c.model && modelOptions.indexOf(c.model) < 0) modelOptions.unshift(c.model);
     presetSel.value = String(idx >= 0 ? idx : 0);
     $("fModel").placeholder = (idx >= 0 && PRESETS[idx].hint) ? PRESETS[idx].hint : "点“获取列表”，或手动输入模型名";
     $("cfgMsg").textContent = ""; $("cfgDetail").textContent = ""; hideMenu();
@@ -2631,6 +3250,16 @@
 
   function settle(entry, d) {
     if (!d || entry.terminal || entry.discard) return;
+    // 流式解题：render3d 先输出完就先画出来，不等 answer/analysis。
+    // 只用于前台首解；微调/自动修正仍等完整结果，避免预览和待确认版本互相覆盖。
+    if (d.preview && !entry.previewKey && !entry.opts.chat && !entry.opts.update && !entry.opts.auto && entry.status === "running") {
+      var pk = "";
+      try { pk = JSON.stringify(d.preview); } catch (e) {}
+      if (pk) {
+        entry.previewKey = pk;
+        if (render3d(d.preview, true)) $("status").textContent = "图形已生成，正在写解析…";
+      }
+    }
     if (d.progress != null) {
       entry.progress = d.progress; entry.stage = d.stage; entry.received = d.received;
       entry.reasoning = d.reasoning || 0;
@@ -2888,7 +3517,7 @@
   function hideReviewBar() { $("reviewBar").classList.remove("show"); }
   function snapshotRec(rec) {
     var o = {};
-    ["answer", "analysis", "questionText", "figureBox", "renderCode", "render3d", "style2d", "steps", "controls", "focusTargets", "subQuestions", "usage", "elapsedMs", "cost", "refined", "answerAdjusted", "answerNote", "givenAnswer", "givenScope", "givenQuestionIndex", "givenOption", "givenFromImage", "givenAnswerText", "promptVer", "promptHash", "promptChannel", "promptBytes", "routeExpected", "routeActual", "routeRetried", "routeIssue", "stepsMissing", "warnings", "exportView"].forEach(function (k) { o[k] = rec ? rec[k] : undefined; });
+    ["answer", "analysis", "analysisTitle", "analysisBlocks", "questionText", "figureBox", "renderCode", "render3d", "style2d", "steps", "controls", "focusTargets", "subQuestions", "usage", "elapsedMs", "cost", "refined", "answerAdjusted", "answerNote", "givenAnswer", "givenScope", "givenQuestionIndex", "givenOption", "givenFromImage", "givenAnswerText", "promptVer", "promptHash", "promptChannel", "promptBytes", "routeExpected", "routeActual", "routeRetried", "routeIssue", "stepsMissing", "warnings", "exportView"].forEach(function (k) { o[k] = rec ? rec[k] : undefined; });
     return o;
   }
 
@@ -2896,7 +3525,7 @@
   // 记录 body 里新增 versions[]，每次微调追加一个版本而不是覆盖；currentVid 指向当前版本。
   // 顶层字段始终是「当前版本」的镜像 —— 渲染 / 历史列表 / 缩略图 / 导出 / 拖回全部沿用旧逻辑。
   // usage / elapsedMs / cost 也按版本快照：微调记录里要能看到每一版自己的 token 与资费。
-  var VER_FIELDS = ["answer", "analysis", "renderCode", "render3d", "style2d", "steps", "controls", "focusTargets", "subQuestions", "questionText", "figureBox", "usage", "elapsedMs", "cost", "answerAdjusted", "answerNote", "givenAnswer", "givenScope", "givenQuestionIndex", "givenOption", "givenFromImage", "givenAnswerText", "promptVer", "promptHash", "promptChannel", "promptBytes", "routeExpected", "routeActual", "routeRetried", "routeIssue", "stepsMissing", "warnings"];
+  var VER_FIELDS = ["answer", "analysis", "analysisTitle", "analysisBlocks", "renderCode", "render3d", "style2d", "steps", "controls", "focusTargets", "subQuestions", "questionText", "figureBox", "usage", "elapsedMs", "cost", "answerAdjusted", "answerNote", "givenAnswer", "givenScope", "givenQuestionIndex", "givenOption", "givenFromImage", "givenAnswerText", "promptVer", "promptHash", "promptChannel", "promptBytes", "routeExpected", "routeActual", "routeRetried", "routeIssue", "stepsMissing", "warnings"];
   var VER_MAX = 12;   // 单条记录最多保留的版本数（含初始版）
   function verSnapshot(rec, extra) {
     var v = { vid: 0, ts: Date.now(), kind: "solve", label: "" };
@@ -3660,7 +4289,8 @@
     var s = (i >= 0 && r.subQuestions) ? r.subQuestions[i] : null;
     $("answer").className = ""; $("analysis").className = "";
     $("answer").innerHTML = s ? mathHTML(s.answer || "本问未给答案") : ansAllHTML(r);
-    $("analysis").innerHTML = s ? mathHTML(s.analysis || "") : anaHTML(r.analysis || "", r.subQuestions);
+    $("analysis").innerHTML = analysisPanelHTML(r, i);
+    if (window.HJAnno) window.HJAnno.boot($("analysis"));
     // 切问内容淡入（beUI motion tabs 的内容过渡）；subIdx 没变的重渲染不闪
     if (prev !== i && window.HJTabs) { window.HJTabs.swapIn($("answer")); window.HJTabs.swapIn($("analysis")); }
     var lb = $("subLocate"); lb.innerHTML = "";
@@ -4310,6 +4940,7 @@
     if (r.routeRetried && r.routeExpected === "2d" && !r.routeIssue) note.push("已自动改回 2D 多视图");
     if (r.refined) note.push("已微调");
     if (r.valid === false && r.issues && r.issues.length) note.push("结果可能不完整：" + r.issues.join("；"));
+    if (r.geometryViolations && r.geometryViolations.length) note.push("图形与题设有 " + r.geometryViolations.length + " 处不符：" + r.geometryViolations[0].msg);
     if (note.length) $("status").textContent += " · " + note.join(" · ");
   }
 
@@ -4384,7 +5015,7 @@
       r.versions = [v1]; r.currentVid = 1;
       addHistory({
         id: lastHistoryId, ts: Date.now(), question: last.question, questionText: r.questionText || "", images: last.images.slice(), grade: last.grade,
-        answer: r.answer || "", analysis: r.analysis || "", renderCode: r.renderCode || "", render3d: r.render3d || null,
+        answer: r.answer || "", analysis: r.analysis || "", analysisTitle: r.analysisTitle || "", analysisBlocks: r.analysisBlocks || null, renderCode: r.renderCode || "", render3d: r.render3d || null,
         style2d: r.style2d || null,
         figureBox: r.figureBox || null,
         steps: r.steps || null, controls: r.controls || null, focusTargets: r.focusTargets || null, subQuestions: r.subQuestions || null,
@@ -4406,7 +5037,7 @@
       last.result = r;
       var arec = recCache[lastHistoryId] || null;
       var apatch = {
-        id: lastHistoryId, answer: r.answer || "", analysis: r.analysis || "", renderCode: r.renderCode || "", render3d: r.render3d || null,
+        id: lastHistoryId, answer: r.answer || "", analysis: r.analysis || "", analysisTitle: r.analysisTitle || "", analysisBlocks: r.analysisBlocks || null, renderCode: r.renderCode || "", render3d: r.render3d || null,
         questionText: r.questionText || "", figureBox: r.figureBox || null,
         steps: r.steps || null, controls: r.controls || null, focusTargets: r.focusTargets || null, subQuestions: r.subQuestions || null,
         promptVer: r.promptVer || "", promptHash: r.promptHash || "", promptChannel: r.promptChannel || "", promptBytes: r.promptBytes || null,
@@ -4889,7 +5520,7 @@
   function ansPreVal() { return String(($("ansPreIn") && $("ansPreIn").value) || "").trim(); }
   function ansPreHint(msg) {
     var t = $("ansPreHint"); if (!t) return;
-    t.textContent = msg || "按你给的答案画图、写解析；若与题设冲突，以验算结果为准，并在答案旁提示你。";
+    t.textContent = msg || "";
     t.className = "ans-pre-hint" + (msg ? " warn" : "");
   }
   // 答案截图缩略图挂进输入框外壳；收起时同一张图还会出现在入口文字右边
@@ -4943,12 +5574,14 @@
     box.classList.toggle("filled", has);
     box.classList.toggle("on", open);
     if (tg) tg.setAttribute("aria-expanded", open ? "true" : "false");
+    var plus = box.querySelector(".ans-pre-plus");
+    if (plus) plus.textContent = open ? "－" : "＋";
     if (txt) {
       if (has) {
         var head = v ? (v.replace(/\s+/g, " ").slice(0, 18) + (v.length > 18 ? "…" : "")) : "";
         txt.textContent = v ? ("已填答案：" + head) : "已附答案截图";
       } else {
-        txt.textContent = open ? "收起答案" : "已有答案？先填上（可选）";
+        txt.textContent = open ? "" : "已有答案？先填上（可选）";
       }
     }
     if (cap) cap.textContent = ansPreImg ? "已附答案截图，点「解题」时由 AI 识别" : "";
@@ -5440,6 +6073,68 @@
       ".ana-blk[data-k=\"2\"] .ana-tag{background:#f08c00}" +
       ".ana-blk[data-k=\"3\"] .ana-tag{background:#e8590c}" +
       ".ana-blk:first-child{margin-top:2px}.ana-blk:last-child{margin-bottom:2px}" +
+      // 解析批注（analysisBlocks）：与 ui.css 同步的精简版
+      ".ana-anno{position:relative}" +
+      ".ana-head{display:flex;align-items:center;gap:6px;margin:0 0 9px}" +
+      ".ana-chip{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:#2f6fed;color:#fff;font-size:10.5px;font-weight:700}" +
+      ".ana-title{flex:1;min-width:0;font-size:14px;font-weight:700;color:#252a33;line-height:1.35}" +
+      ".badge-key{display:inline-flex;align-items:center;gap:3px;padding:2px 7px 2px 5px;border-radius:999px;background:#ef8b64;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.04em}" +
+      ".badge-key svg{width:10px;height:10px}" +
+      ".ana-ico{display:inline-flex;align-items:center;justify-content:center}" +
+      ".ana-ico svg{width:13px;height:13px}" +
+      ".ana-p{margin:0 0 8px;font-size:13px;line-height:1.85;color:#3a4150}" +
+      ".ana-p:last-child{margin-bottom:0}" +
+      ".ana-prose{margin:0 0 11px;font-size:13.5px;line-height:1.9;color:#252a33}" +
+      ".ana-anno-label{display:flex;align-items:center;gap:8px;margin:2px 0 4px;color:#8b93a7;font-size:10.5px;font-weight:700;letter-spacing:.08em}" +
+      ".ana-anno-label::after{content:'';flex:1;height:1px;background:rgba(139,147,167,.22)}" +
+      ".ana-anno .katex-holder{display:inline-block;max-width:100%;vertical-align:baseline}" +
+      ".anno-blue{color:#2f6fed}.anno-red{color:#d64545}" +
+      ".anno-strike-red{color:#d64545;text-decoration:line-through;text-decoration-thickness:1.4px}" +
+      ".anno-bold{font-weight:700;color:#252a33}" +
+      ".ana-mistake{margin:9px 0 11px;padding:8px 10px;border:1px solid rgba(214,69,69,.22);border-left:3px solid #d64545;border-radius:8px;background:rgba(214,69,69,.045)}" +
+      ".ana-wrong,.ana-right{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;line-height:1.75}" +
+      ".ana-wrong+.ana-right{margin-top:5px;padding-top:5px;border-top:1px dashed rgba(214,69,69,.22)}" +
+      ".ana-wrong .ana-ico,.ana-wrong-t{color:#d64545}" +
+      ".ana-wrong-t{text-decoration:line-through;text-decoration-thickness:1.4px}" +
+      ".ana-right .ana-ico,.ana-right span:last-child{color:#a83232}" +
+      ".ana-derivation{position:relative;margin:10px 0 13px;padding:11px 12px 12px;--anno-rail:88px;border:1.5px solid rgba(47,111,237,.5);border-radius:10px;background:rgba(47,111,237,.035)}" +
+      ".d-title{display:flex;align-items:center;justify-content:center;gap:5px;margin:0 0 7px;color:#2f6fed;font-size:12px;font-weight:700;line-height:1.4}" +
+      ".d-title svg{width:12px;height:12px}" +
+      ".d-row{display:flex;align-items:center;min-width:0;column-gap:20px}" +
+      ".d-cell{flex:1 1 auto;min-width:0}" +
+      ".d-rail{flex:0 0 var(--anno-rail);min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px}" +
+      ".clause{display:inline-block;max-width:100%;vertical-align:baseline}" +
+      ".d-label-row{min-height:17px}" +
+      ".d-line-row{min-height:24px}" +
+      ".d-line{min-height:24px;padding:1px 0;text-align:center;color:#252a33;font-size:12.5px;line-height:1.7}" +
+      // 公式行自身滚动，不让超长公式溢出到右侧蓝字标注轨；不显示滚动条。
+      ".d-line .math-wrap{display:inline-block;max-width:100%;text-align:center;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-ms-overflow-style:none;vertical-align:middle}" +
+      ".d-line .math-wrap::-webkit-scrollbar{display:none}" +
+      ".d-line .katex-holder{display:inline-block;max-width:100%;vertical-align:baseline}" +
+      ".d-line .katex-display{display:inline-block;margin:0;text-align:center}" +
+      ".ana-anno-svg{position:absolute;inset:0;width:100%;height:100%;z-index:4;overflow:visible;pointer-events:none}" +
+      ".ana-anno.anno-tiny .ana-anno-svg{display:none}" +
+      ".ana-prose-fold{margin:2px 0 10px}" +
+      ".ana-prose-fold>summary{cursor:pointer;list-style:none;padding:4px 0;color:#8a93a5;font-size:11.5px;font-weight:600;line-height:1.5}" +
+      ".ana-prose-fold>summary::-webkit-details-marker{display:none}" +
+      ".ana-prose-fold>summary:before{content:'\\25B8  '}" +
+      ".ana-prose-fold[open]>summary{color:#252a33}" +
+      ".ana-prose-fold[open]>summary:before{content:'\\25BE  '}" +
+      ".ana-prose-fold .ana-prose{margin:6px 0 0}" +
+      ".d-callout{position:absolute;z-index:3;max-width:80px;color:#2f6fed;font-size:10.5px;line-height:1.3;font-weight:600;text-align:right;white-space:nowrap;pointer-events:none}" +
+      ".d-cap{display:none;margin-top:3px;color:#2f6fed;font-size:10.5px;font-weight:600;text-align:center;line-height:1.4}" +
+      ".d-cap:before{content:'\\21B3  '}" +
+      ".d-group{color:#252a33}" +
+      ".d-label{margin:0;padding:0;max-width:100%;overflow-wrap:anywhere;color:#2f6fed;font-size:11px;font-weight:600;line-height:1.45;text-align:left}" +
+      ".ana-keynote{position:relative;margin:7px 0 2px;padding:9px 11px 10px 35px;border:1px solid #f0d28a;border-radius:9px;background:#fff8e6}" +
+      ".ana-keynote .ana-ico{position:absolute;left:11px;top:9px;color:#a96512;transform:rotate(-12deg)}" +
+      ".ana-keynote .k-title{display:block;margin-bottom:1px;color:#a96512;font-size:11px;font-weight:800}" +
+      ".ana-keynote .k-text{display:block;color:#584a30;font-size:12.5px;line-height:1.75;font-weight:600}" +
+      ".ana-derivation.anno-narrow{--anno-rail:64px}" +
+      ".ana-derivation.anno-narrow .d-label{font-size:10px}" +
+      ".ana-derivation.anno-tiny{--anno-rail:48px}" +
+      ".ana-derivation.anno-tiny .d-label-arrow{display:none}" +
+      ".ana-derivation.anno-tiny .d-cap{display:block}" +
       // 行内公式不做横向滚动：KaTeX 的 1~2px 宽度舍入会让每个公式下面都出现滚动条。
       // 独立公式仍允许横向滚动，但隐藏滚动条，避免导出页出现大量横条。
       ".katex-holder{display:inline-block;max-width:100%;overflow:visible;vertical-align:baseline}" +
@@ -6036,7 +6731,14 @@
       if (at) at.textContent = s ? ("答案 · " + (s.label || ("(" + (i + 1) + ")"))) : "答案";
       if (nt) nt.textContent = s ? ("解析 · " + (s.label || ("(" + (i + 1) + ")"))) : "解析";
       if (ab) ab.innerHTML = s ? mathHTML(s.answer || "本问未给答案") : (window.ansAllHTML ? window.ansAllHTML(R) : mathHTML(R.answer || ""));
-      if (nb) nb.innerHTML = s ? mathHTML(s.analysis || "") : anaHTML(R.analysis || "", SUBS);
+      if (nb) {
+        nb.innerHTML = (window.analysisPanelHTML ? window.analysisPanelHTML(R, i) : (s ? mathHTML(s.analysis || "") : anaHTML(R.analysis || "", SUBS)));
+        if (window.annoLayout) {
+          var run = function () { if (window.annoLayout) window.annoLayout(nb); };
+          requestAnimationFrame(run);
+          if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(run); });
+        }
+      }
     }
 
     // ---- UI ----
@@ -6474,6 +7176,14 @@
     setTimeout(init, 0);
     setTimeout(init, 400);
     setTimeout(init, 1500);
+    var annoT = 0;
+    window.addEventListener("resize", function () {
+      clearTimeout(annoT);
+      annoT = setTimeout(function () {
+        var nb = el("anaBody");
+        if (nb && window.annoLayout) window.annoLayout(nb);
+      }, 120);
+    });
   }
 
   $("btnHtml").onclick = function () {
@@ -6487,7 +7197,7 @@
       id: lastHistoryId || "", ts: r.ts || Date.now(),
       question: L.question || "", grade: L.grade || "", model: (L.cfg && L.cfg.model) || "",
       questionText: r.questionText || "", figureBox: r.figureBox || null,
-      answer: r.answer || "", analysis: r.analysis || "", images: (L.images || []).slice(),
+      answer: r.answer || "", analysis: r.analysis || "", analysisTitle: r.analysisTitle || "", analysisBlocks: r.analysisBlocks || null, images: (L.images || []).slice(),
       renderCode: r.renderCode || "", render3d: r.render3d || null, style2d: r.style2d || null,
       steps: r.steps || null, controls: r.controls || null, focusTargets: r.focusTargets || null, subQuestions: r.subQuestions || null,
       promptVer: r.promptVer || "", promptHash: r.promptHash || "", promptChannel: r.promptChannel || "", promptBytes: r.promptBytes || null,
@@ -6529,7 +7239,7 @@
       .then(function (bundle) {
         var all = bundle[0], katexCss = bundle[1], figUrl = bundle[2];
         var libJs = all.map(function (s) { return String(s).replace(/<\/script/gi, "<\\/script"); }).join("\n;\n");
-        var mathJs = "(function(){var escHtml=" + escHtml.toString() + ";var mathHTML=" + mathHTML.toString() + ";var anaSplit=" + anaSplit.toString() + ";var anaHTML=" + anaHTML.toString() + ";var ansAllHTML=" + ansAllHTML.toString() + ";var texCanvasHTML=" + texCanvasHTML.toString() + ";var applyTex2D=" + applyTex2D.toString() + ";var applyStyle2D=" + applyStyle2D.toString() + ";window.mathHTML=mathHTML;window.anaHTML=anaHTML;window.ansAllHTML=ansAllHTML;window.texCanvasHTML=texCanvasHTML;window.applyTex2D=applyTex2D;window.__applyStyle2D=applyStyle2D;})();";
+        var mathJs = "(function(){var escHtml=" + escHtml.toString() + ";var escAttr=" + escAttr.toString() + ";var mathHTML=" + mathHTML.toString() + ";var anaSplit=" + anaSplit.toString() + ";var anaHTML=" + anaHTML.toString() + ";var ANNO_ICO=" + JSON.stringify(ANNO_ICO) + ";var annoIco=" + annoIco.toString() + ";var annoTexHTML=" + annoTexHTML.toString() + ";var annoRunsHTML=" + annoRunsHTML.toString() + ";var analysisBlocksHTML=" + analysisBlocksHTML.toString() + ";var analysisPanelHTML=" + analysisPanelHTML.toString() + ";var annoLayout=" + annoLayout.toString() + ";var ansAllHTML=" + ansAllHTML.toString() + ";var texCanvasHTML=" + texCanvasHTML.toString() + ";var applyTex2D=" + applyTex2D.toString() + ";var applyStyle2D=" + applyStyle2D.toString() + ";window.mathHTML=mathHTML;window.anaHTML=anaHTML;window.analysisBlocksHTML=analysisBlocksHTML;window.analysisPanelHTML=analysisPanelHTML;window.annoLayout=annoLayout;window.ansAllHTML=ansAllHTML;window.texCanvasHTML=texCanvasHTML;window.applyTex2D=applyTex2D;window.__applyStyle2D=applyStyle2D;})();";
         var dataJs, runJs;
         if (is3d) {
           dataJs = "var SCENE=" + jsonEmbed(r.render3d) + ";";
@@ -6540,7 +7250,7 @@
         }
         // 初始先渲染完整内容；导出页的 exportTabs() 会按「全部」/小问标签重新渲染
         var ansHtml = mathHTML(r.answer || "");
-        var anaHtml = anaHTML(r.analysis || "", r.subQuestions);
+        var anaHtml = analysisPanelHTML(r, -1);
         var qHtml = "";
         if (L.question) qHtml += '<h3>题目</h3><div class="q">' + mathHTML(L.question) + "</div>";
         if (r.questionText && r.questionText !== L.question) {

@@ -205,10 +205,13 @@
   }
   function makeLabel(text, color) {
     var sp = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
-    sp.userData.cv = document.createElement("canvas"); sp.userData.aspect = 1;
+    sp.userData.cv = document.createElement("canvas"); sp.userData.aspect = 1; sp.userData.isLabel = true;
     drawLabel(sp, text, color); return sp;
   }
-  function sizeLabel(sp, s) { sp.scale.set(s * sp.userData.aspect, s, 1); }
+  function sizeLabel(sp, s) {
+    sp.userData.baseScale = s; sp.userData.baseAspect = sp.userData.aspect || 1;
+    sp.scale.set(s * sp.userData.baseAspect, s, 1);
+  }
 
   // ---- rich HTML (KaTeX) for panels ----
   function setRich(el, text) {
@@ -235,6 +238,11 @@
     var seg = Math.max(10, Math.min(400, pts.length * 2 + 10));
     return new THREE.TubeGeometry(curve, seg, Math.max(radius, 1e-4), 10, !!closed);
   }
+  function polyLen(pts) {
+    var L = 0;
+    for (var i = 1; i < (pts || []).length; i++) L += pts[i].distanceTo(pts[i - 1]);
+    return L;
+  }
   // stroke that can become a fat (tube) line when width>1.5
   // 记录 points / width，供「手动调整线宽」时原样重建
   function makeStroke(pts, color, width, dashed) {
@@ -248,10 +256,27 @@
         sk.obj = mesh;
         sk.set = function (np, nc) { sk.points = (np || []).slice(); sk.closed = !!nc; mesh.geometry.dispose(); mesh.geometry = makeTubeGeo(np, sk.width * R * 0.35, nc); };
       } else {
-        var mat = sk.dashed ? new THREE.LineDashedMaterial({ color: color, dashSize: R * 3, gapSize: R * 2 }) : new THREE.LineBasicMaterial({ color: color });
+        // 虚线间距按整条线的长度取比例，不依赖全局 R：
+        // 初始构建时 R 还是 1，若用 R*3/R*2，短线段会变成一个“整段实线”，
+        // 必须手动切一次虚线才会按正确的 R 重算。
+        var L0 = polyLen(p);
+        var ds0 = Math.max(L0 * 0.03, 0.02), gs0 = Math.max(L0 * 0.02, 0.012);
+        var mat = sk.dashed ? new THREE.LineDashedMaterial({ color: color, dashSize: ds0, gapSize: gs0 }) : new THREE.LineBasicMaterial({ color: color });
         var line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(p), mat);
+        if (sk.dashed) line.computeLineDistances();
         sk.obj = line;
-        sk.set = function (np, nc) { sk.points = (np || []).slice(); sk.closed = !!nc; line.geometry.dispose(); line.geometry = new THREE.BufferGeometry().setFromPoints(nc ? np.concat([np[0]]) : np); if (sk.dashed) line.computeLineDistances(); };
+        sk.set = function (np, nc) {
+          sk.points = (np || []).slice(); sk.closed = !!nc;
+          var pts2 = nc ? np.concat([np[0]]) : np;
+          line.geometry.dispose();
+          line.geometry = new THREE.BufferGeometry().setFromPoints(pts2);
+          if (sk.dashed) {
+            var L = polyLen(pts2);
+            line.material.dashSize = Math.max(L * 0.03, 0.02);
+            line.material.gapSize = Math.max(L * 0.02, 0.012);
+            line.computeLineDistances();
+          }
+        };
       }
     }
     rebuild(pts, false, width);
@@ -438,7 +463,10 @@
       var wire = isWireframe(f);
       var mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: stl.color, transparent: true, opacity: stl.opacity != null ? stl.opacity : 0.16, side: THREE.DoubleSide, depthWrite: false, wireframe: wire }));
       var edge = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: stl.color }));
-      edge.visible = !wire;
+      // 平面只负责填充；边界线一律由 segments 提供，避免实线平面边盖掉原图虚线。
+      edge.visible = false;
+      edge.userData = edge.userData || {};
+      edge.userData.planeEdge = true;
       scene.add(mesh); scene.add(edge);
       var itPlane = add(f.id, "plane", [mesh, edge], function () {
         var vs = (f.vertices || f.points || []).map(function (r) { return isArr(r) ? V(r) : C(r); }).filter(Boolean); if (vs.length < 3) return;
@@ -485,10 +513,29 @@
       var rb = Number(cn.baseRadius) || 1;
       var mesh = new THREE.Mesh(new THREE.ConeGeometry(rb, 1, 48, 1, true), new THREE.MeshStandardMaterial({ color: cn.color || "#cccccc", transparent: true, opacity: cn.opacity != null ? cn.opacity : 0.2, side: THREE.DoubleSide, roughness: 0.5, wireframe: isWireframe(cn) }));
       scene.add(mesh);
-      add(cn.id, "cone", [mesh], function () {
-        var apex = cn.apexPointId ? C(cn.apexPointId) : (isArr(cn.apex) ? cn.apex : null), base = cn.baseCenterPointId ? C(cn.baseCenterPointId) : (isArr(cn.baseCenter) ? cn.baseCenter : null);
-        if (!apex || !base) return; var dir = new THREE.Vector3().subVectors(V(apex), V(base)), len = dir.length() || 1;
-        mesh.scale.set(1, len, 1); mesh.position.copy(V(base).add(V(apex)).multiplyScalar(0.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      // ConeGeometry 是 openEnded，只画侧面；模型经常只给 cones 不给 circles。
+      // 这里按 baseCenter + baseRadius 自动补一条底面圆，避免「圆锥少了底面的圆」。
+      var hasBaseCircle = (data.circles || []).some(function (ci) {
+        return String(ci.centerPointId || "") === String(cn.baseCenterPointId || "") &&
+          Math.abs((Number(ci.radius) || 0) - rb) < 1e-6;
+      });
+      var baseSk = null;
+      if (!hasBaseCircle) {
+        var basePts = [], NB = 96;
+        for (var bi = 0; bi < NB; bi++) { var bt = bi / NB * Math.PI * 2; basePts.push(new THREE.Vector3(Math.cos(bt) * rb, Math.sin(bt) * rb, 0)); }
+        baseSk = makeStroke(basePts, cn.baseColor || "#455a64", num(cn.baseLineWidth, 1.8), false);
+        // 底面圆压在网格/透明平面上时会被遮住；几何图里底面轮廓通常整圈可见。
+        baseSk.obj.material.depthTest = false;
+        baseSk.obj.renderOrder = 3;
+        scene.add(baseSk.obj);
+      }
+      add(cn.id, "cone", baseSk ? [mesh, baseSk.obj] : [mesh], function () {
+        // C() 返回的是 THREE.Vector3，不能再套 V()（V 只接受数组），否则会得到 NaN 坐标。
+        var apex = cn.apexPointId ? C(cn.apexPointId) : (isArr(cn.apex) ? V(cn.apex) : null), base = cn.baseCenterPointId ? C(cn.baseCenterPointId) : (isArr(cn.baseCenter) ? V(cn.baseCenter) : null);
+        if (!apex || !base) return; var dir = new THREE.Vector3().subVectors(apex, base), len = dir.length() || 1;
+        var nd = dir.clone().normalize();
+        mesh.scale.set(1, len, 1); mesh.position.copy(base.clone().add(apex).multiplyScalar(0.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nd);
+        if (baseSk) { baseSk.obj.position.copy(base); baseSk.obj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nd); }
       });
     });
 
@@ -634,8 +681,11 @@
     // 同一平面的网格由父面 + 别名共享：任一项可见就可见，避免别名 id 的显隐把父面误关。
     function groupVis(g) { for (var i = 0; i < g.items.length; i++) if (g.items[i].vis !== false) return true; return false; }
     function applyVis(it) {
-      if (it.group) { var v = groupVis(it.group); it.group.objs.forEach(function (o) { o.visible = v; }); }
-      else it.objs.forEach(function (o) { o.visible = it.vis; });
+      // 平面边界（edge）只用于对象项的内部引用，不能参与显隐：否则 applyVis 会把它重新设为可见，
+      // 用实线盖掉 segments 里的原图虚线（表现为“勾着虚线却显示实线”）。
+      var set = function (o, v) { if (o.userData && o.userData.planeEdge) { o.visible = false; return; } o.visible = v; };
+      if (it.group) { var v = groupVis(it.group); it.group.objs.forEach(function (o) { set(o, v); }); }
+      else it.objs.forEach(function (o) { set(o, it.vis); });
     }
     function setVisible(it, v) { it.vis = v; applyVis(it); }
     function refresh() {
@@ -740,7 +790,32 @@
       return true;
     }
 
-    return { refresh: refresh, items: items, byId: byId, setVisible: setVisible, highlight: highlight, clearHighlight: clearHighlight, sliders: sliders, stepEls: stepEls, pointRadius: R, setPointSize: setPointSize, setSphereRadius: setSphereRadius, setLineWidth: setLineWidth };
+    // 手动切换实线/虚线：3D 查看器里对选中的棱做人工兜底。
+    function setDashed(id, dashed) {
+      var it = byId[String(id)]; if (!it || !it.stroke) return false;
+      var old = it.stroke, oldObj = old.obj;
+      var next = makeStroke(old.points, old.color, old.width || 1, !!dashed);
+      next.set(old.points, false);   // 虚线必须立即算 lineDistance，否则首次渲染是实线
+      try {
+        next.obj.position.copy(oldObj.position);
+        next.obj.quaternion.copy(oldObj.quaternion);
+        next.obj.visible = oldObj.visible;
+      } catch (e) {}
+      var parent = oldObj.parent || scene;
+      try { parent.add(next.obj); parent.remove(oldObj); } catch (e2) {}
+      disposeObj(oldObj);
+      it.objs = it.objs.map(function (o) { return o === oldObj ? next.obj : o; });
+      old.set = function (np, nc) { next.set(np, nc); old.points = next.points; old.closed = next.closed; old.width = next.width; old.tube = next.tube; };
+      old.obj = next.obj; old.tube = next.tube; old.width = next.width; old.points = next.points; old.dashed = !!dashed;
+      if (it.spec) {
+        if (it.spec.style && typeof it.spec.style === "object") it.spec.style.dashed = !!dashed;
+        else it.spec.style = dashed ? "dashed" : "solid";
+        it.spec.dashed = !!dashed;
+      }
+      return true;
+    }
+
+    return { refresh: refresh, items: items, byId: byId, setVisible: setVisible, highlight: highlight, clearHighlight: clearHighlight, sliders: sliders, stepEls: stepEls, pointRadius: R, setPointSize: setPointSize, setSphereRadius: setSphereRadius, setLineWidth: setLineWidth, setDashed: setDashed };
   }
 
   // =========================================================
@@ -908,7 +983,10 @@
     var container = st.container, data = st.base;
     var scene = st.scenes ? st.scenes[st.idx] : data;
     var coord = (scene && scene.coordinateSystem) || data.coordinateSystem || {};
-    var up = (coord.upAxis === "z") ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    // 默认 z 向上：立体几何建系绝大多数以 z 表示高度。只有显式写 upAxis:"y" 才按 y 向上，
+    // 避免模型漏写 upAxis 时整块几何被当成 y 向上、图形横倒（同题不同次渲染飘移的主因）。
+    var upAxis = String(coord.upAxis || "").toLowerCase();
+    var up = (upAxis === "y") ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
 
     var all = [];
     (scene.points || []).forEach(function (p) { if (isArr(p.coords)) all.push(V(p.coords)); });
@@ -949,12 +1027,40 @@
 
     var cam = new THREE.PerspectiveCamera(45, W / H, 0.01, size * 200); cam.up.copy(up);
     var dist = (scene.camera && scene.camera.distance) ? scene.camera.distance : Math.max(size * 2.3, 3);
-    // 默认观察方向：-y 侧、仰角 25°（≈ 方位 -75°）。
-    // 为什么不是原来的 (1, 0.7, 1.3)：那个方向在 +y 一侧，会把"后角"画到最前面——
-    // 教材图里画在最低处（最靠前）的顶点会跑到画面深处，整张图左右镜像、前后颠倒（§72）。
-    // 这条只是默认值；模型给了 camera.position 就照模型的来。
-    var DEF_DIR = new THREE.Vector3(0.2346, -0.8754, 0.4226);
-    var camPos = (scene.camera && isArr(scene.camera.position)) ? V(scene.camera.position) : center.clone().add(DEF_DIR.clone().multiplyScalar(dist));
+    // 默认观察方向：
+    //   z 向上 → 相机在 -x/-y 前上方（与历史准确记录的 [-10,-10,8] 同向），
+    //            屏幕上 x 向右、y 向左、z 向上，A/B 分居两侧，不会叠在一起；
+    //   y 向上 → 沿用原来的 -y 侧、仰角 25°（§72 修过前后颠倒）。
+    var DEF_DIR_Z = new THREE.Vector3(-0.7, -0.7, 0.55).normalize();
+    var DEF_DIR_Y = new THREE.Vector3(0.2346, -0.8754, 0.4226);
+    // 机位只决定「看哪一面」，不能改变坐标轴本身的数学方向：
+    // 若建系把实体全放在某轴负半轴，该轴正方向就是指向背面，换相机会让整幅图镜像，
+    // 不是正确做法。这里保持题图视角，由解题阶段保证「正轴朝外」（见 prompt R-3D-01）。
+    var DEF_DIR = (upAxis === "y") ? DEF_DIR_Y : DEF_DIR_Z;
+    var minDist = Math.max(size * 2.5, 3);
+    var camPos;
+    if (scene.camera && isArr(scene.camera.position)) {
+      camPos = V(scene.camera.position);
+      var toCam = camPos.clone().sub(center);
+      // 模型给的 position 贴脸（离中心不足 2.5 倍尺寸）时沿原方向拉远，
+      // 否则相机会钻进图形/网格里，初始视角直接没法看。
+      if (toCam.length() < minDist) {
+        if (toCam.lengthSq() < 1e-6) toCam.copy(DEF_DIR);
+        camPos = center.clone().add(toCam.normalize().multiplyScalar(minDist));
+      }
+    } else {
+      camPos = center.clone().add(DEF_DIR.clone().multiplyScalar(dist));
+    }
+    // z 向上时相机不能低于地面：低于 xOy 平面或仰角过小，网格会挡在相机和图形之间。
+    // 按水平距离把高度抬到约 27° 俯角；水平方向（从哪一面看）保持不变。
+    if (upAxis !== "y") {
+      var rel = camPos.clone().sub(center);
+      var horiz = Math.sqrt(rel.x * rel.x + rel.y * rel.y);
+      if (horiz > 1e-6 && rel.z < horiz * 0.2) {
+        rel.z = horiz * 0.5;
+        camPos = center.clone().add(rel);
+      }
+    }
     cam.position.copy(camPos); cam.lookAt(center); st.camera = cam;
 
     // ---- 坐标轴（2026-10-20 新增 scene.axes）----
@@ -1031,6 +1137,34 @@
         }
       }
     } catch (e) {}
+
+    // ---- 坐标轴静默检查 ----
+    // 只判断：三根正轴是否各自覆盖一条与它共线、且落在正半轴的场景线段。
+    // 不通过只写 console，不重试、不弹警告、不改渲染。
+    try {
+      var cmap = {};
+      (scene.points || []).forEach(function (p) {
+        var c = p.coords || p.position || p.xyz;
+        if (isArr(c) && p.id) cmap[p.id] = new THREE.Vector3(Number(c[0]) || 0, Number(c[1]) || 0, Number(c[2]) || 0);
+      });
+      var hasOrigin = false;
+      Object.keys(cmap).forEach(function (k) { if (cmap[k].lengthSq() < 1e-8) hasOrigin = true; });
+      var axisNames = ["x", "y", "z"], axisOk = [false, false, false];
+      (scene.segments || []).forEach(function (sg) {
+        var a = cmap[sg.from], b = cmap[sg.to];
+        if (!a || !b) return;
+        for (var ai = 0; ai < 3; ai++) {
+          var o1 = (ai + 1) % 3, o2 = (ai + 2) % 3;
+          if (Math.abs(a.getComponent(o1)) > 1e-6 || Math.abs(a.getComponent(o2)) > 1e-6) continue;
+          if (Math.abs(b.getComponent(o1)) > 1e-6 || Math.abs(b.getComponent(o2)) > 1e-6) continue;
+          if (Math.max(a.getComponent(ai), b.getComponent(ai)) > 1e-6) axisOk[ai] = true;
+        }
+      });
+      var badAxes = [];
+      if (!hasOrigin) badAxes.push("原点(0,0,0)不是场景点");
+      for (var ai2 = 0; ai2 < 3; ai2++) if (!axisOk[ai2]) badAxes.push("+" + axisNames[ai2] + " 正半轴没有共线线段");
+      if (badAxes.length) console.log("[axis-check] " + badAxes.join("; "));
+    } catch (eAxis) {}
 
     // 建系题自动铺坐标纸（HANDOVER §72）：只在 xOy 底面画一层、每 1 单位一格、不标数字。
     // 默认开，模型可写 "axes":{"grid":false} 关掉。放在取景之后，避免网格把相机推远、图形变小。
@@ -1125,12 +1259,35 @@
     st.ro = new ResizeObserver(function () { var w = container.clientWidth, h = container.clientHeight; if (!w || !h || !st.renderer) return; st.camera.aspect = w / h; st.camera.updateProjectionMatrix(); st.renderer.setSize(w, h); });
     st.ro.observe(container);
 
+    // 标签最小屏幕字号：保留近大远小，但投影小于 minPx 时只放大标签，不放大几何体。
+    function clampLabelSizes() {
+      var cam = st.camera, ren = st.renderer, sc = st.scene;
+      if (!cam || !ren || !sc) return;
+      var h = ren.domElement.clientHeight || 0;
+      if (!h) return;
+      var minPx = 13, tanHalf = Math.tan((cam.fov || 45) * Math.PI / 360);
+      sc.traverse(function (o) {
+        if (!o.isSprite || !o.userData.isLabel) return;
+        var base = o.userData.baseScale;
+        if (!base) return;
+        if (o.material && o.material.sizeAttenuation === false) return;
+        var d = cam.position.distanceTo(o.position);
+        if (!isFinite(d) || d <= 0) return;
+        var need = minPx * 2 * tanHalf * d / h;
+        var s = Math.max(base, need);
+        if (o.userData.__clamped !== s) {
+          o.scale.set(s * (o.userData.baseAspect || 1), s, 1);
+          o.userData.__clamped = s;
+        }
+      });
+    }
+
     st.t = 0;
     (function loop(now) {
       st.raf = requestAnimationFrame(loop);
       // 拖动浮层时不渲染：画布正在被合成层移动，且大部分被盖住；
       // 和排版抢同一帧只会放大掉帧。松手后下一帧自动恢复。
-      if (document.hidden || (document.body && document.body.classList.contains("m-sheet-dragging"))) return;
+      if (document.hidden || (document.body && (document.body.classList.contains("m-sheet-dragging") || document.body.classList.contains("m-split-dragging")))) return;
       if (st.tween) {
         var k = Math.min(1, (performance.now() - st.tween.t0) / st.tween.dur);
         var e = k < 0.5 ? 2 * k * k : -1 + (4 - 2 * k) * k;
@@ -1139,6 +1296,7 @@
         if (k >= 1) st.tween = null;
       }
       if (st.controls) st.controls.update();
+      clampLabelSizes();
       if (st.renderer) st.renderer.render(st.scene, st.camera);
     })();
   }

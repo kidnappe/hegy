@@ -4,8 +4,7 @@
    职责（SKIN-SYSTEM.md §3.4/§5.3/§6.3）：
    - 皮肤注册表与元数据（设置页预览用）；
    - 切换：只改 <html data-skin>，不刷新、不重载记录；
-     03/04 v1 只有日间——选中时若在夜间则临时切到日间，
-     solver_theme_v1（用户偏好）不覆写，切回 default 自动恢复；
+     三套皮肤都支持日间/夜间，主题只改 data-theme；
    - 持久化：solver_skin_v1（UI 偏好，不写记录）；
    - 画布 palette：2D JSXGraph / 3D three.js 的网格、坐标轴、底色。
      default 的取值 = 现有代码的字面值（保证逐像素一致）；
@@ -88,7 +87,7 @@
     try { localStorage.setItem(KEY, skin); } catch (e) {}
     var html = document.documentElement;
     html.setAttribute("data-skin", skin);
-    html.setAttribute("data-theme", effectiveTheme(skin));
+    html.setAttribute("data-theme", effectiveTheme());
     dispatch(skin);
     return skin;
   }

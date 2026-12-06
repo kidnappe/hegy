@@ -243,7 +243,7 @@ const apiPost = async (p, b) => (await fetch(API + p, { method: "POST", headers:
   ok("打开编辑器后仍无横向溢出", mob2 && mob2.sw <= mob2.iw + 1, mob2 && (mob2.sw + "/" + mob2.iw));
   await sleep(200);
   await shot("feature_answer_edit_900.png");
-  await ev("document.getElementById('ansEditCancel').click();1");
+  await ev("(function(){var b=document.getElementById('ansEditBtn');if(b)b.click();return 1;})()");   // 「取消」按钮已移除（§91），用标题栏 toggle 收起
   await send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 950, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
 

@@ -1,6 +1,6 @@
 {
   "name": "hegy",
-  "version": "1.2.4",
+  "version": "1.3.0",
   "private": true,
   "description": "何解 · 本地运行的 AI 动态几何解题器",
   "license": "AGPL-3.0-only",
