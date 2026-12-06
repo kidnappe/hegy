@@ -568,6 +568,8 @@ body.resizing-v{cursor:row-resize;user-select:none;}
 }
 #ggb-canvas{position:absolute;inset:0;}
 #g3d{position:absolute;inset:0;display:none;background:#fff;}
+/* 画布区域自己接管双指手势；页面其余区域由 viewport / WebView 禁止缩放 */
+#canvasHost,#g3d,#g3d canvas{touch-action:none;}
 #err{
   position:absolute;left:12px;bottom:12px;right:12px;z-index:6;font-size:12px;
   color:#b00;background:rgba(255,245,245,.97);border:1px solid #ffd0d0;

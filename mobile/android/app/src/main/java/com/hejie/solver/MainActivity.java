@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import androidx.core.view.WindowCompat;
@@ -30,6 +31,12 @@ public class MainActivity extends BridgeActivity {
                 == Configuration.UI_MODE_NIGHT_YES;
         applySystemBars(dark);
         if (getBridge() != null && getBridge().getWebView() != null) {
+            // 只允许画布自己处理双指缩放：WebView 原生页面缩放会在面板、解析区等
+            // 非画布区域被双指触发，把整个界面放大，和画布手势打架。
+            WebSettings ws = getBridge().getWebView().getSettings();
+            ws.setSupportZoom(false);
+            ws.setBuiltInZoomControls(false);
+            ws.setDisplayZoomControls(false);
             // 切后台时别把渲染进程降级：否则模型算完了，JS 回调和计时器也要等回前台才跑，
             // 表现就是「后台解题时间被拉长」。
             if (Build.VERSION.SDK_INT >= 26) {
